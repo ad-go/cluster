@@ -9,6 +9,8 @@ check "cod, cheie sau baza gresite: refuzat, nimic schimbat" "op 4 join '$(J $KE
 r=$(op 4 join "$(J)")
 check "primit printr-o replica; toate au lista noua" "echo '$r' | grep -q '\"ok\":true' && [ \$(cat $W/n[1-4]/.env | grep -c '^cluster.nodes.*n4=nat') = 4 ]"
 visit 4; cron4
+ticks 3
+check "adresa nodului din NAT apare pe pagina si la stare" "op 1 overview | grep -q '\"ip\":\"10.9.0.2\"' && spark 1 cluster:status | grep -q 'nat (10.9.0.2)'"
 check "primeste copia completa" "until_ok 40 'same 1 4'"
 check "apare in monitorizare ca oricare altul" "until_ok 15 'st 4 | grep -q \"\\\"role\\\":\\\"replica\\\",\\\"sync\\\":\\\"ok\\\"\"' && op 2 overview | grep -q '\"sameNodes\":true'"
 

@@ -13,6 +13,7 @@ scurte în `.env` (vezi antetul `cluster.sh`). Cu SQLite puneți `busyTimeout` �
 - `consistency.sh <dir>` — replică în urmă, primar restaurat, sume de control, copie completă
 - `database.sh <dir>` — toată baza se replică singură: tabele noi, scrieri fără modele, chei compuse, structură, tabelele nodului
 - `queries.sh <dir>` — același lucru fără triggere (`cluster.capture = queries`); cere ruta `run`
+- `twoway.sh <dir>` — tabele sincronizate în ambele sensuri cu un nod din spatele unui NAT
 - `files.sh <dir>` — sincronizarea fișierelor: noi, schimbate, șterse, mari, excluse, ștergeri reținute
 - `hardening.sh <dir> [secțiune…]` — filtru CSRF, joburi întrerupte, porții, promovări simultane, nod blocat
 - `balance.sh <dir>` — balansarea vizitatorilor; cu Python și Playwright, și într-un browser real

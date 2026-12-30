@@ -46,7 +46,15 @@ class Join extends AbstractCommand
 
         require_once dirname(__DIR__, 2) . '/setup/cluster-setup.php';
 
-        $joined = (new \ClusterSetup(FCPATH))->enter([
+        // With two-way tables the database stays: what the node would be sent
+        // (natIncludeTables) must not be in it. A node let in this way is behind a NAT
+        $cluster = config('Cluster');
+        $two     = array_map(static fn (string $entry): string => trim(explode(':', $entry)[0]), $cluster->twoWayTables);
+        $keeps   = $two !== [] && $cluster->natExcludeTables === []
+            ? ['receives' => array_values(array_diff($cluster->natIncludeTables, $two))]
+            : [];
+
+        $joined = (new \ClusterSetup(FCPATH))->enter($keeps + [
             'name'     => $name, 'url' => $url, 'peer' => $peer, 'key' => $key,
             'dbDriver' => $db['DBDriver'], 'dbName' => $db['database'], 'dbHost' => $db['hostname'] ?? '',
             'dbPort'   => $db['port'] ?? '', 'dbUser' => $db['username'] ?? '', 'dbPass' => $db['password'] ?? '',

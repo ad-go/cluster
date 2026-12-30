@@ -14,7 +14,7 @@ use CI4Cluster\Exceptions\ClusterException;
  */
 class Endpoint
 {
-    public const ACTIONS = ['apply', 'status', 'vote', 'beat', 'snapshot', 'digest', 'files', 'check', 'wait'];
+    public const ACTIONS = ['apply', 'status', 'vote', 'beat', 'snapshot', 'digest', 'files', 'check', 'wait', 'twoway'];
 
     public function __construct(private readonly Cluster $cluster)
     {
@@ -59,6 +59,7 @@ class Endpoint
             'digest'   => $this->digest($data),
             'files'    => $this->cluster->files->serve($data), // what a replica asks about the files of the primary
             'check'    => $this->cluster->doctor->serve($data), // while the cluster is being checked
+            'twoway'   => $this->cluster->twoWaySync->serve($data), // tables a node behind a NAT writes too
             'wait'     => $this->cluster->connector->hold($data),
             default    => throw new ClusterException("Unknown request: {$action}"),
         }];

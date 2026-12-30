@@ -12,7 +12,7 @@ use CodeIgniter\Config\BaseConfig;
  */
 class Cluster extends BaseConfig
 {
-    private const LISTS = ['localTables', 'localPaths', 'volatileColumns', 'stickyCookies', 'filePaths', 'fileExclude', 'natExcludeTables', 'natExcludeWritable', 'natIncludeTables', 'natIncludeWritable'];
+    private const LISTS = ['localTables', 'localPaths', 'volatileColumns', 'stickyCookies', 'filePaths', 'fileExclude', 'natExcludeTables', 'natExcludeWritable', 'natIncludeTables', 'natIncludeWritable', 'twoWayTables', 'twoWayPrivate', 'twoWaySum'];
 
     // ---- identity (set in .env) ----
 
@@ -278,6 +278,23 @@ class Cluster extends BaseConfig
      * not affected. Ignored when $natExcludeWritable is set.
      */
     public array $natIncludeWritable = [];
+
+    /**
+     * Tables the node behind the NAT writes too, synchronised both ways, each
+     * with the columns that pair its rows: "customers:code",
+     * "products:barcode+customer". With any, the node follows only what
+     * natIncludeTables names, keeps its own code, serves its own visitors.
+     */
+    public array $twoWayTables = [];
+
+    /** Columns that never leave that node, "table.column" with "*" */
+    public array $twoWayPrivate = ['*.pwd*', '*.password*', '*.api_key*', '*.iban'];
+
+    /** Columns where changes made on both sides are added up, e.g. "products.quantity" */
+    public array $twoWaySum = [];
+
+    /** Write what comes from the cluster in that node's database. Off: only send */
+    public bool $twoWayWrite = false;
 
     // ---- queue and tasks ----
 

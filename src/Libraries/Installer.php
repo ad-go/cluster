@@ -51,8 +51,12 @@ class Installer
             $joins = true; // no tables yet
         }
 
-        // All namespaces: Shield, Settings, Queue, Cluster and the application
-        service('migrations')->setNamespace(null)->latest();
+        // All namespaces: Shield, Settings, Queue, Cluster and the application.
+        // With two-way tables the database is the application's own: only the
+        // tables of the cluster, of its queue and of the settings are added to it
+        foreach ($this->cluster->twoWay() === [] ? [null] : ['CodeIgniter\\Settings', 'CodeIgniter\\Queue', 'CI4Cluster'] as $namespace) {
+            service('migrations')->setNamespace($namespace)->latest();
+        }
         $log = [lang('Cluster.migrated')];
 
         $this->requireTransactions();

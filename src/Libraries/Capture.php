@@ -1278,7 +1278,7 @@ class Capture
     {
         $table = (string) $entry['tbl'];
 
-        if (! $this->cluster->excludes($table) || $entry['op'] === 'drop') {
+        if ($this->cluster->twoWay() !== [] || ! $this->cluster->excludes($table) || $entry['op'] === 'drop') {
             return;
         }
 
@@ -1484,6 +1484,38 @@ class Capture
     }
 
     /**
+     * The statements that make a table of this database, also of one that is
+     * not replicated here.
+     *
+     * @return list<string>
+     */
+    public function createStatements(string $table): array
+    {
+        $db   = $this->cluster->connection();
+        $real = $db->getPrefix() . $table;
+
+        if ($this->mysql()) {
+            $row = $db->query('SHOW CREATE TABLE ' . $this->quote($real))->getRowArray();
+
+            return [preg_replace('/ AUTO_INCREMENT=\d+/', '', (string) ($row['Create Table'] ?? ''))];
+        }
+
+        return array_column($db->query("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('table', 'index') AND sql IS NOT NULL ORDER BY type DESC", [$real])->getResultArray(), 'sql');
+    }
+
+    /** Makes a table from the statements of another node */
+    public function makeTable(array $statements): void
+    {
+        foreach ($statements as $sql) {
+            if (! is_string($sql) || preg_match('/^\s*CREATE\s+(TABLE|UNIQUE\s+INDEX|INDEX)\b/i', $sql) !== 1) {
+                throw new ClusterException('Not the definition of a table.');
+            }
+
+            $this->cluster->connection()->query($this->translate($sql));
+        }
+    }
+
+    /**
      * A statement of the primary, with the collations this server does not know
      * replaced by the closest one it has: the nodes may run different versions.
      */
@@ -1555,7 +1587,7 @@ class Capture
 
             if (in_array($table, $this->local(), true) || $this->cluster->excludes((string) $table)) {
                 // Not followed here, but the application expects it: made once, empty
-                if ($this->cluster->excludes((string) $table) && ! $db->tableExists($table, false)) {
+                if ($this->cluster->twoWay() === [] && $this->cluster->excludes((string) $table) && ! $db->tableExists($table, false)) {
                     $work[$table] = $definition['sql'];
                 }
 

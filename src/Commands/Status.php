@@ -15,7 +15,7 @@ class Status extends AbstractCommand
     protected function handle(array $params): int
     {
         $status = service('cluster')->status();
-        $peers  = array_map(static fn (array $p): array => [$p['name'], $p['url'], $p['acked_seq'], $p['last_error'] ?? ''], $status['peers']);
+        $peers  = array_map(static fn (array $p): array => [$p['name'], $p['url'] . (($p['ip'] ?? '') === '' ? '' : " ({$p['ip']})"), $p['acked_seq'], $p['last_error'] ?? ''], $status['peers']);
         CLI::write("node={$status['node']} role={$status['role']} primary={$status['primary_name']} epoch={$status['epoch']} head={$status['head']}");
         CLI::table($peers, ['Peer', 'URL', 'Acked', 'Last error']);
 

@@ -740,7 +740,9 @@ final class ClusterSetup
             'healthy' => $cluster->healthy(),
             'tickAge' => $state['tick_at'] > 0 ? time() - $state['tick_at'] : null,
             'queue'   => $queue,
-            'peers'   => array_map(static fn (array $p): array => ['name' => $p['name'], 'acked' => (int) $p['acked_seq'], 'error' => $p['last_error']], $cluster->peers()),
+            'peers'   => array_map(static fn (array $p): array => ['name' => $p['name'], 'acked' => (int) $p['acked_seq'], 'error' => $p['last_error']]
+                // Behind a NAT: where it connects from, as this node sees it
+                + ($p['url'] === self::NAT ? ['ip' => $cluster->connector->mailbox()->address($p['name'])] : []), $cluster->peers()),
             'files'   => $cluster->files->state(),
             'nodes'   => $this->nodeList($cluster->nodes()),
             'base'    => config('App')->baseURL,
@@ -1211,8 +1213,15 @@ final class ClusterSetup
             $this->fail('dbFailed', $e->getMessage());
         }
 
-        // The copy from the primary replaces everything in it
-        if ($tables !== []) {
+        // The copy from the primary replaces everything in it; only a node with
+        // two-way tables keeps its database, and gets the tables in $in['receives']
+        if (isset($in['receives'])) {
+            $taken = array_intersect(array_column($tables, 't'), (array) $in['receives']);
+
+            if ($taken !== []) {
+                $this->fail('dbNotEmpty', $db['database'] . ' (' . implode(', ', $taken) . ')');
+            }
+        } elseif ($tables !== []) {
             $this->fail('dbNotEmpty', $db['database']);
         }
 
@@ -1281,6 +1290,23 @@ final class ClusterSetup
         foreach ($nodes as $name => $url) {
             $status = $name === $mine['name'] ? $mine : $replies[$this->address($name, $url)];
             $list[] = ['name' => $name, 'url' => $url, 'here' => $name === $mine['name']] + $status + ['ok' => false, 'nodes' => '', 'stopped' => false];
+        }
+
+        // The public address of those behind a NAT: the others have seen it
+        $seen = [];
+
+        foreach ($list as $one) {
+            foreach ($one['peers'] ?? [] as $peer) {
+                if (($peer['ip'] ?? '') !== '') {
+                    $seen[$peer['name']] = $peer['ip'];
+                }
+            }
+        }
+
+        foreach ($list as $i => $one) {
+            if ($one['url'] === self::NAT) {
+                $list[$i]['ip'] = $seen[$one['name']] ?? '';
+            }
         }
 
         $heads = array_column(array_filter($list, static fn ($n) => $n['ok']), 'head');
@@ -1971,7 +1997,7 @@ final class ClusterSetup
             $('#fix')?.addEventListener('click', async () => { await call('nodes'); refresh(); });
 
             $('#nodes tbody').innerHTML = o.nodes.map(n => n.ok
-              ? '<tr data-row="' + esc(n.name) + '"><td><b>' + esc(n.name) + '</b>' + (n.here ? ' <small>(' + esc(T.here) + ')</small>' : '') + '<br><small>' + esc(n.url === 'nat' ? T.nat : n.url) + '</small></td>'
+              ? '<tr data-row="' + esc(n.name) + '"><td><b>' + esc(n.name) + '</b>' + (n.here ? ' <small>(' + esc(T.here) + ')</small>' : '') + '<br><small>' + esc(n.url === 'nat' ? T.nat + (n.ip ? ' · IP ' + n.ip : '') : n.url) + '</small></td>'
                 + '<td><span class="pill ' + esc(n.role) + '">' + esc(n.role) + '</span>' + (n.stopped ? ' <span class="pill">' + esc(T.stopped) + '</span>' : '') + '</td>'
                 + '<td class="' + (n.sync === 'ok' ? '' : 'bad') + '">' + esc(n.sync) + '</td>'
                 + '<td>' + esc(n.head) + (n.head < o.head ? ' <small class="bad">' + esc(fmt(T.behind, o.head - n.head)) + '</small>' : '') + '<br><small>epoch ' + esc(n.epoch) + '</small></td>'
@@ -1980,7 +2006,7 @@ final class ClusterSetup
                 + '<td class="' + (n.files.held ? 'bad' : '') + '">' + esc(!n.files.enabled ? T.filesOff : n.files.held ? fmt(T.filesHeld, n.files.held) : n.files.pending ? fmt(T.filesToGo, n.files.pending) : n.files.status) + '</td>'
                 + '<td class="' + (n.queue[1] ? 'bad' : '') + '">' + (n.queue[0] === null ? '–' : esc(fmt(T.pending, n.queue[0], n.queue[1]))) + '</td>'
                 + '<td>' + esc(ago(n.tickAge)) + '</td>' + actions(n, o.nodes)
-              : '<tr class="down" data-row="' + esc(n.name) + '"><td><b>' + esc(n.name) + '</b><br><small>' + esc(n.url === 'nat' ? T.nat : n.url) + '</small></td><td colspan="7" class="bad">' + esc(T.noAnswer) + (n.error ? ': ' + esc(n.error) : '') + '</td>' + actions(n, o.nodes)
+              : '<tr class="down" data-row="' + esc(n.name) + '"><td><b>' + esc(n.name) + '</b><br><small>' + esc(n.url === 'nat' ? T.nat + (n.ip ? ' · IP ' + n.ip : '') : n.url) + '</small></td><td colspan="7" class="bad">' + esc(T.noAnswer) + (n.error ? ': ' + esc(n.error) : '') + '</td>' + actions(n, o.nodes)
             ).join('');
             $('#cron').innerHTML = o.nodes.map(n => '<li>' + esc((n.url === 'nat' ? n.base || T.nat + ': ' : n.url) + o.tick) + '</li>').join('');
             $('#updated').textContent = T.updated + ' ' + new Date().toLocaleTimeString();

@@ -37,11 +37,21 @@ class Mailbox
         return (int) @filemtime($file) >= time() - self::GRACE;
     }
 
-    /** The node has a request open here */
-    public function here(string $node): void
+    /** The node has a request open here, coming from $ip */
+    public function here(string $node, string $ip = ''): void
     {
         $this->open($node);
         touch($this->path($node, 'here'));
+
+        if ($ip !== '' && $ip !== $this->address($node)) {
+            $this->write($this->path($node, 'address'), [$ip]);
+        }
+    }
+
+    /** The address the node last connected from: its public one, as seen here; "" = not seen */
+    public function address(string $node): string
+    {
+        return (string) (((array) json_decode((string) @file_get_contents($this->path($node, 'address')), true))[0] ?? '');
     }
 
     /**

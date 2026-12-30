@@ -11,8 +11,10 @@ use CI4Cluster\Exceptions\QuorumException;
 use CI4Cluster\Jobs\ResyncNode;
 use CI4Cluster\Jobs\Sync;
 use CI4Cluster\Jobs\SyncFiles;
+use CI4Cluster\Jobs\SyncTwoWay;
 use CI4Cluster\Libraries\Balancer;
 use CI4Cluster\Libraries\Capture;
+use CI4Cluster\Libraries\TwoWay;
 use CI4Cluster\Libraries\Connector;
 use CI4Cluster\Libraries\Doctor;
 use CI4Cluster\Libraries\Election;
@@ -60,6 +62,7 @@ class Cluster
     public readonly Verifier $verifier;
     public readonly Balancer $balancer;
     public readonly Files $files;
+    public readonly TwoWay $twoWaySync;
     public readonly Doctor $doctor;
     public readonly Connector $connector;
     public readonly Endpoint $endpoint;
@@ -83,6 +86,7 @@ class Cluster
         $this->verifier    = new Verifier($this);
         $this->balancer    = new Balancer($this);
         $this->files       = new Files($this);
+        $this->twoWaySync  = new TwoWay($this);
         $this->doctor      = new Doctor($this);
         $this->connector   = new Connector($this);
         $this->endpoint    = new Endpoint($this);
@@ -255,6 +259,28 @@ class Cluster
     }
 
     /**
+     * The tables of this node that are synchronised both ways, each with the
+     * columns that pair its rows.
+     *
+     * @return array<string, list<string>>
+     */
+    public function twoWay(): array
+    {
+        if (! $this->isNat()) {
+            return [];
+        }
+
+        $tables = [];
+
+        foreach ($this->config->twoWayTables as $entry) {
+            [$table, $columns]    = explode(':', $entry, 2) + [1 => ''];
+            $tables[trim($table)] = array_values(array_filter(array_map(trim(...), explode('+', $columns)), static fn (string $c): bool => $c !== ''));
+        }
+
+        return $tables;
+    }
+
+    /**
      * What a node behind a NAT asks not to be sent: the names in
      * natExcludeTables or, only when that is empty, "+name" for each table in
      * natIncludeTables, the only ones it wants. See skips().
@@ -267,9 +293,20 @@ class Cluster
             return [];
         }
 
-        $rule = $this->config->natExcludeTables !== []
-            ? $this->config->natExcludeTables
-            : array_map(static fn (string $table): string => '+' . $table, $this->config->natIncludeTables);
+        // The two-way ones do not come through the log. With any of them, a node
+        // that names nothing follows nothing: its database is its application's
+        $twoWay = array_keys($this->twoWay());
+
+        if ($this->config->natExcludeTables !== []) {
+            $rule = [...$this->config->natExcludeTables, ...$twoWay];
+        } else {
+            $rule = array_map(static fn (string $table): string => '+' . $table, array_diff($this->config->natIncludeTables, $twoWay));
+
+            if ($rule === [] && $twoWay !== []) {
+                return ['+'];
+            }
+        }
+
         $rule = array_values(array_unique($rule));
         sort($rule);
 
@@ -347,6 +384,15 @@ class Cluster
             } elseif ($only && $folder === 'writable') {
                 return []; // all of it
             }
+        }
+
+        // Two-way: the application here is its own; only folders of writable come
+        if ($this->twoWay() !== []) {
+            if ($only && $folders === [] && array_intersect(array_map(static fn (string $f): string => trim($f, '/ '), $this->config->natIncludeWritable), ['writable']) === []) {
+                $folders = ['writable'];
+            }
+
+            array_unshift($folders, '!code');
         }
 
         return $folders;
@@ -946,6 +992,10 @@ class Cluster
         if ($this->files->enabled()) {
             $this->queue(SyncFiles::NAME, once: true);
         }
+
+        if ($this->twoWay() !== []) {
+            $this->queue(SyncTwoWay::NAME, once: true);
+        }
     }
 
     /**
@@ -1113,7 +1163,8 @@ class Cluster
         $schema = $this->capture->schema();
 
         return ['node' => $this->nodeName()] + $this->state() + [
-            'peers'   => $this->peers(),
+            // For one behind a NAT also the address it connects from
+            'peers'   => array_map(fn (array $p): array => $p['url'] === ClusterConfig::NAT ? $p + ['ip' => $this->connector->mailbox()->address($p['name'])] : $p, $this->peers()),
             'files'   => $this->files->state(),
             'tables'  => count($schema['tables']),
             'capture' => $schema['mode'],

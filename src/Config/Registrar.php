@@ -13,6 +13,7 @@ use CI4Cluster\Jobs\ResyncNode;
 use CI4Cluster\Jobs\SeedLog;
 use CI4Cluster\Jobs\Sync;
 use CI4Cluster\Jobs\SyncFiles;
+use CI4Cluster\Jobs\SyncTwoWay;
 use CI4Cluster\Jobs\VerifyNodes;
 
 /**
@@ -32,7 +33,7 @@ class Registrar
 
     public static function Queue(): array
     {
-        $jobs = [Sync::class, ResyncNode::class, SeedLog::class, VerifyNodes::class, SyncFiles::class];
+        $jobs = [Sync::class, ResyncNode::class, SeedLog::class, VerifyNodes::class, SyncFiles::class, SyncTwoWay::class];
 
         return ['jobHandlers' => array_combine(array_map(static fn (string $job): string => $job::NAME, $jobs), $jobs)];
     }

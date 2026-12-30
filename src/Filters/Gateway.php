@@ -35,6 +35,11 @@ class Gateway implements FilterInterface
 
         $cluster = service('cluster');
 
+        // It writes its own database: nothing of it goes elsewhere
+        if ($cluster->twoWay() !== [] && preg_match('#^cluster/#', trim($request->getUri()->getRoutePath(), '/')) !== 1) {
+            return null;
+        }
+
         // First where the visitor should be, then where the request is executed
         return $cluster->balancer->handle($request) ?? (new Proxy($cluster))->handle($request);
     }

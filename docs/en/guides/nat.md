@@ -115,6 +115,42 @@ cluster.natIncludeWritable = "orders"
 
 Changes apply from the next tick. **Check now** shows the list and points out tables that do not exist.
 
+## Two-way tables
+
+For an application that must also write on the node behind the NAT, even without a connection.
+In the node's `.env`, **before it joins** (otherwise it takes its tables from the cluster):
+
+```ini
+cluster.twoWayTables = "customers:code,products:barcode+customer"
+cluster.twoWaySum = "products.quantity"
+# cluster.twoWayWrite = true
+```
+
+After each name come the columns that pair the rows; ids remain each side's own. The node
+periodically compares what it has and what the primary has with what both had at the last round:
+
+| Case | Result |
+|---|---|
+| a field changed on one side | that value |
+| changed on both | the node wins, with a warning in the log |
+| a `twoWaySum` column changed on both | the differences are added |
+| a row removed on one side | removed on the other |
+| many removals at once | held until `php spark cluster:twoway --force` |
+
+- **First round:** the node is the source; what only the cluster has is removed. A table the cluster lacks is created.
+- **`twoWayWrite`** is off by default: the node only sends, and nothing is written in its database.
+  `php spark cluster:twoway` shows as `would` what it would write.
+- **`twoWayPrivate`** (by default `*.pwd*`, `*.password*`, `*.api_key*`, `*.iban`): columns that
+  never leave the node and are not written from the cluster.
+- A node with such tables follows only what `natIncludeTables` names (by default nothing), gets no
+  code from the primary (only the `natIncludeWritable` folders) and serves its own visitors.
+- Installing adds only the tables of the cluster, of its queue and `settings`; the application's and Shield's
+  migrations are not run on this node.
+- **Join** with `php spark cluster:join`; only then may the node's database be non-empty.
+  `natExcludeTables` must be unset, and the `natIncludeTables` tables must not be in it.
+- Each table needs a primary key of one column. No triggers on it.
+- Every round reads the whole table: fit for thousands of rows, not millions.
+
 ## Settings
 
 | Setting | Default | Description |

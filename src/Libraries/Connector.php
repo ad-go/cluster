@@ -9,6 +9,7 @@ use CI4Cluster\Cluster;
 use CI4Cluster\Config\Cluster as ClusterConfig;
 use CI4Cluster\Exceptions\ClusterException;
 use CI4Cluster\Jobs\ResyncNode;
+use CodeIgniter\HTTP\IncomingRequest;
 use CurlHandle;
 use Throwable;
 
@@ -68,7 +69,8 @@ class Connector
         $config  = $this->cluster->config;
         $mailbox = $this->mailbox();
         $mailbox->exclude($from, array_values(array_filter((array) ($data['without'] ?? []), is_string(...))));
-        $mailbox->here($from);
+        $request = service('request');
+        $mailbox->here($from, $request instanceof IncomingRequest ? $request->getIPAddress() : '');
         $mailbox->replies($from, (array) ($data['replies'] ?? []));
         $mailbox->clean($from);
 

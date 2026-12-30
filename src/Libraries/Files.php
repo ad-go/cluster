@@ -604,6 +604,11 @@ class Files
             return true;
         }
 
+        // "!code": nothing outside writable (a node with two-way tables keeps its own)
+        if (in_array('!code', $exclude, true) && $names[0] !== 'writable') {
+            return true;
+        }
+
         // "+folder": of writable, only these are wanted (natIncludeWritable)
         $only = array_filter($exclude, static fn (string $pattern): bool => str_starts_with($pattern, '+'));
 

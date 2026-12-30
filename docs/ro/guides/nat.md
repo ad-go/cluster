@@ -116,6 +116,42 @@ cluster.natIncludeWritable = "orders"
 
 Modificările se aplică de la tick-ul următor. **Verifică acum** arată lista și semnalează tabelele care nu există.
 
+## Tabele în ambele sensuri
+
+Pentru o aplicație care trebuie să scrie și pe nodul din spatele NAT-ului, chiar fără legătură.
+În `.env` al nodului, **înainte de a-l înscrie** (altfel își preia tabelele de la cluster):
+
+```ini
+cluster.twoWayTables = "customers:code,products:barcode+customer"
+cluster.twoWaySum = "products.quantity"
+# cluster.twoWayWrite = true
+```
+
+După nume vin coloanele care împerechează rândurile; id-urile rămân proprii fiecărei părți.
+Nodul compară periodic ce are el și ce are primarul cu ce aveau amândoi la ultima rulare:
+
+| Situație | Rezultat |
+|---|---|
+| câmp schimbat într-o singură parte | acea valoare |
+| schimbat în ambele | câștigă nodul, cu avertisment în jurnal |
+| coloană din `twoWaySum` schimbată în ambele | diferențele se adună |
+| rând șters într-o parte | șters și în cealaltă |
+| multe ștergeri deodată | reținute până la `php spark cluster:twoway --force` |
+
+- **Prima rulare:** nodul este sursa; ce există doar în cluster se șterge. Tabela lipsă din cluster este creată.
+- **`twoWayWrite`** este oprit implicit: nodul doar trimite, iar în baza lui nu se scrie nimic.
+  `php spark cluster:twoway` arată la `would` ce ar scrie.
+- **`twoWayPrivate`** (implicit `*.pwd*`, `*.password*`, `*.api_key*`, `*.iban`): coloane care nu
+  pleacă de pe nod și nu sunt scrise din cluster.
+- Un nod cu asemenea tabele urmează doar ce spune `natIncludeTables` (implicit nimic), nu primește
+  cod de la primar (doar directoarele din `natIncludeWritable`) și își servește singur vizitatorii.
+- La instalare se adaugă în bază doar tabelele clusterului, ale cozii și `settings`; migrările aplicației și
+  ale Shield nu se rulează pe acest nod.
+- **Înscrierea** se face cu `php spark cluster:join`; numai așa baza nodului poate fi nevidă.
+  `natExcludeTables` trebuie să lipsească, iar tabelele din `natIncludeTables` să nu existe în ea.
+- Fiecare tabelă are nevoie de cheie primară pe o coloană. Fără triggere pe ea.
+- Fiecare rulare citește tabela întreagă: potrivit pentru mii de rânduri, nu pentru milioane.
+
 ## Setări
 
 | Setare | Implicit | Descriere |
