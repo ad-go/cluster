@@ -28,14 +28,14 @@ Dacă nu puteți avea 3 adrese, îndreptați `www` spre un nod și puneți `clus
 
 ## 2. Pregătire pe calculatorul vostru
 
-Pachetul nu este pe Packagist. Adăugați în `composer.json` al aplicației folderul în care l-ați pus:
+Pachetul nu este pe Packagist. Adăugați în `composer.json` al aplicației depozitul lui:
 
 ```json
-"repositories": [{ "type": "path", "url": "../CI4-Cluster", "options": { "symlink": false } }]
+"repositories": [{ "type": "vcs", "url": "https://github.com/ad-go/cluster" }]
 ```
 
 ```sh
-composer require ci4-cluster/cluster
+composer require ci4-cluster/cluster:^1.1
 php spark shield:setup
 php spark cluster:setup n1
 ```

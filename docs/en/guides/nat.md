@@ -32,11 +32,43 @@ in the cluster usually reaches it in less than a second.
 
 ## Installation
 
-1. Put the application on the server, with an **empty** database, and open `cluster-setup.php` there.
+On the server: the CodeIgniter 4 application, an **empty** database set in `.env`, and `app.baseURL` with its
+address on the local network. The node also needs a web server for that address.
+
+### With Composer, from the command line
+
+In the application's `composer.json`:
+
+```json
+"repositories": [{ "type": "vcs", "url": "https://github.com/ad-go/cluster" }]
+```
+
+```sh
+composer require ci4-cluster/cluster:^1.1
+php spark shield:setup        # answer "n" to migrating: the database must stay empty
+php spark cluster:setup office
+php spark cluster:join office https://n1.example.com/     # asks for the cluster key
+```
+
+Then every minute (cron or, on Windows, the task scheduler), as the user of the web server:
+
+```sh
+php spark cluster:connect
+```
+
+`cluster:connect` does the periodic work and keeps the connections for about a minute. The key can also be
+given in the `CLUSTER_KEY` environment variable. `--url` sets a local address other than `app.baseURL`.
+
+### From the browser
+
+1. Put the application on the server and open `cluster-setup.php` there.
 2. Tick **join an existing cluster**, then fill in the address of a node of the cluster, the cluster
    key, the installation code and the database. The node's address is the one in the local network.
 3. Schedule the tick every minute, on the server or another computer in the network:
    `curl -s "http://local-address/cluster/tick?key=…"`. Without it the node is not connected.
+
+After `cluster:setup` the `.env` file already has a key, and the page asks for it instead of showing the
+form: on a node prepared with Composer use `cluster:join`.
 
 All public nodes must answer and have the same list. The server must be able to open its own address:
 that is how requests from the cluster reach its administration page.

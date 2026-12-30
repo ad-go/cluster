@@ -685,25 +685,7 @@ final class ClusterSetup
      */
     private function installHere(?string $joinPrimary): array
     {
-        $cluster = service('cluster');
-
-        try {
-            $joins = $cluster->state()['role'] === 'none';
-        } catch (Throwable) {
-            $joins = true; // no tables yet
-        }
-
-        $lines = (new CI4Cluster\Libraries\Installer($cluster))->install($joinPrimary);
-        $head  = $cluster->state()['head'];
-
-        // A node that was in the cluster before may have been written to since:
-        // its place in the log says nothing about its data
-        if ($joinPrimary !== null && ($joins || $head === 0)) {
-            $cluster->setState(['sync' => $head === 0 ? 'loading' : 'copy', 'load_pos' => 0]);
-            $cluster->ensureResync();
-        }
-
-        return $lines;
+        return (new CI4Cluster\Libraries\Installer(service('cluster')))->install($joinPrimary);
     }
 
     private function setNodesHere(string $list): void
@@ -1171,6 +1153,31 @@ final class ClusterSetup
             $this->fail('badCode', self::CODE_FILE);
         }
 
+        $joined = $this->enter($in);
+        $steps  = $joined['steps'];
+        $this->boot();
+        $steps[] = [$this->t('stepInstall', $joined['name']), true, implode(' ', $this->installHere($joined['primary']))];
+
+        @unlink(rtrim($this->paths->writableDirectory, '/\\') . '/' . self::CODE_FILE);
+        session_regenerate_id(true);
+        $_SESSION['auth'] = hash('sha256', $joined['key']);
+
+        return ['ok' => true, 'steps' => $steps];
+    }
+
+    /**
+     * Asks a node of the cluster to let this one in and writes the settings;
+     * the installation itself is left to the caller. Also used by
+     * "php spark cluster:join".
+     *
+     * @return array{name: string, key: string, nodes: string, primary: string, steps: list<array>}
+     */
+    public function enter(array $in): array
+    {
+        if (! isset($this->paths)) {
+            $this->locate();
+        }
+
         $name = trim((string) ($in['name'] ?? ''));
         $url  = rtrim(trim((string) ($in['url'] ?? '')), '/') . '/';
         $peer = rtrim(trim((string) ($in['peer'] ?? '')), '/') . '/';
@@ -1217,14 +1224,8 @@ final class ClusterSetup
 
         $steps = [[$this->t('stepJoin', $peer), true, ''], ...($reply['steps'] ?? [])];
         $this->writeEnv($this->envFor(['name' => $name, 'url' => $url, 'db' => $db], (string) $reply['nodes'], $key));
-        $this->boot();
-        $steps[] = [$this->t('stepInstall', $name), true, implode(' ', $this->installHere((string) $reply['primary']))];
 
-        @unlink(rtrim($this->paths->writableDirectory, '/\\') . '/' . self::CODE_FILE);
-        session_regenerate_id(true);
-        $_SESSION['auth'] = hash('sha256', $key);
-
-        return ['ok' => true, 'steps' => $steps];
+        return ['name' => $name, 'key' => $key, 'nodes' => (string) $reply['nodes'], 'primary' => (string) $reply['primary'], 'steps' => $steps];
     }
 
     /** The other side of join(): the new node goes into the list of all nodes */

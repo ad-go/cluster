@@ -14,7 +14,7 @@ composer create-project codeigniter4/appstarter "$D/n1" --no-dev --no-interactio
 cd "$D/n1"
 composer remove --dev --no-update --no-interaction -q fakerphp/faker mikey179/vfsstream phpunit/phpunit
 composer config repositories.cluster "{\"type\":\"path\",\"url\":\"$D/pkg\",\"options\":{\"symlink\":false}}"
-composer require ci4-cluster/cluster:1.0.0 --update-no-dev --no-interaction --no-progress -q
+composer require 'ci4-cluster/cluster:*@dev' --update-no-dev --no-interaction --no-progress -q
 
 A=$P/tests/e2e/app
 cp "$A/Web.php" app/Controllers/; cp "$A/ProductModel.php" app/Models/; cp "$A"/*_Products.php app/Database/Migrations/

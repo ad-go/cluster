@@ -22,6 +22,7 @@ scurte în `.env` (vezi antetul `cluster.sh`). Cu SQLite puneți `busyTimeout` �
 - `setup_remove.sh <dir>` — un nod scos și adăugat din nou, un nod căzut
 - `setup_remote.sh <dir>` — primul nod instalat prin FTP pe alt server
 - `nat.sh <dir>` — nod în spatele unui NAT, într-o rețea separată (root, `ip`, `iptables`, `nsenter`)
+- `nat_cli.sh <dir>` — același nod pus din linia de comandă (`cluster:join`, `cluster:connect`)
 - `nat_away.sh <dir>` — același nod cu internetul căzut
 - `nat_exclude.sh <dir>` — tabele și subdirectoare pe care nodul din NAT nu le urmează
 - `setup_browser.sh <dir>` — același script într-un browser real

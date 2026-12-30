@@ -6,6 +6,7 @@ namespace CI4Cluster\Libraries;
 
 use CI4Cluster\Cluster;
 use CI4Cluster\Exceptions\ClusterException;
+use Throwable;
 
 /**
  * Sets up a node without a command line: the same .env (except nodeName and
@@ -44,6 +45,12 @@ class Installer
             $db->query('SET SESSION default_storage_engine = InnoDB');
         }
 
+        try {
+            $joins = $this->cluster->state()['role'] === 'none';
+        } catch (Throwable) {
+            $joins = true; // no tables yet
+        }
+
         // All namespaces: Shield, Settings, Queue, Cluster and the application
         service('migrations')->setNamespace(null)->latest();
         $log = [lang('Cluster.migrated')];
@@ -79,6 +86,15 @@ class Installer
 
         if ($schema['mode'] === 'queries') {
             $log[] = lang('Cluster.captureQueries');
+        }
+
+        // A node that was in the cluster before may have been written to since:
+        // its place in the log says nothing about its data
+        $head = $this->cluster->state()['head'];
+
+        if ($joinPrimary !== null && ($joins || $head === 0)) {
+            $this->cluster->setState(['sync' => $head === 0 ? 'loading' : 'copy', 'load_pos' => 0]);
+            $this->cluster->ensureResync();
         }
 
         return $log;

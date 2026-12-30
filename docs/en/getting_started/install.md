@@ -29,14 +29,14 @@ If you cannot have three addresses, point `www` at one node and set `cluster.spr
 
 ## 2. Preparing on your computer
 
-The package is not on Packagist. Add the folder you put it in to the application's `composer.json`:
+The package is not on Packagist. Add its repository to the application's `composer.json`:
 
 ```json
-"repositories": [{ "type": "path", "url": "../CI4-Cluster", "options": { "symlink": false } }]
+"repositories": [{ "type": "vcs", "url": "https://github.com/ad-go/cluster" }]
 ```
 
 ```sh
-composer require ci4-cluster/cluster
+composer require ci4-cluster/cluster:^1.1
 php spark shield:setup
 php spark cluster:setup n1
 ```

@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+# Not part of the installed package
+/docs export-ignore
+/tests export-ignore
+/mkdocs.yml export-ignore
+/mkdocs.en.yml export-ignore
+/DEVELOPMENT.md export-ignore

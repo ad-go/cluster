@@ -32,11 +32,43 @@ cluster ajunge la el de obicei în mai puțin de o secundă.
 
 ## Instalare
 
-1. Puneți aplicația pe server, cu o bază de date **goală**, și deschideți acolo `cluster-setup.php`.
+Pe server: aplicația CodeIgniter 4, o bază de date **goală** trecută în `.env` și `app.baseURL` cu adresa
+lui din rețeaua locală. Nodul are nevoie și de un server web pentru această adresă.
+
+### Cu Composer, din linia de comandă
+
+În `composer.json` al aplicației:
+
+```json
+"repositories": [{ "type": "vcs", "url": "https://github.com/ad-go/cluster" }]
+```
+
+```sh
+composer require ci4-cluster/cluster:^1.1
+php spark shield:setup        # răspundeți „n” la migrare: baza trebuie să rămână goală
+php spark cluster:setup birou
+php spark cluster:join birou https://n1.example.com/     # cere cheia clusterului
+```
+
+Apoi, în fiecare minut (cron sau, pe Windows, planificatorul de activități), cu utilizatorul serverului web:
+
+```sh
+php spark cluster:connect
+```
+
+`cluster:connect` face lucrul periodic și ține conexiunile aproximativ un minut. Cheia se poate da și prin
+variabila de mediu `CLUSTER_KEY`. Cu `--url` se dă altă adresă locală decât `app.baseURL`.
+
+### Din browser
+
+1. Puneți aplicația pe server și deschideți acolo `cluster-setup.php`.
 2. Bifați **intră într-un cluster existent**, apoi completați adresa unui nod din cluster, cheia
    clusterului, codul de instalare și baza de date. Adresa nodului este cea din rețeaua locală.
 3. Programați tick-ul în fiecare minut, pe server sau pe alt calculator din rețea:
    `curl -s "http://adresa-locală/cluster/tick?key=…"`. Fără el nodul nu este conectat.
+
+După `cluster:setup` fișierul `.env` are deja o cheie, iar pagina o cere în loc să arate formularul:
+pe un nod pregătit cu Composer folosiți `cluster:join`.
 
 Nodurile publice trebuie să răspundă toate și să aibă aceeași listă. Serverul trebuie să își poată
 deschide propria adresă: așa ajung la pagina lui de administrare cererile venite din cluster.
