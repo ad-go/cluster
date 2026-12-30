@@ -1,0 +1,82 @@
+# Nod în spatele unui NAT
+
+Un server care nu poate fi accesat din internet (din birou, fără adresă publică) poate fi nod în
+cluster. În lista nodurilor apare fără adresă:
+
+```ini
+cluster.nodes = "n1=https://n1.example.com/,n2=https://n2.example.com/,n3=https://n3.example.com/,birou=nat"
+```
+
+El deschide toate conexiunile: ține câte o cerere deschisă la fiecare nod cu adresă publică, primește
+prin ea ce i s-ar fi trimis la adresa lui și dă răspunsurile înapoi pe aceeași cale. O scriere din
+cluster ajunge la el de obicei în mai puțin de o secundă.
+
+## Ce face și ce nu
+
+| | |
+|---|---|
+| primește datele, le verifică, ia copii complete | ca orice replică |
+| scrierile făcute prin el | sunt trimise la primar, ca de pe orice replică |
+| oprire, pornire, editare, scoatere, verificare | de pe pagina oricărui nod, cât este conectat |
+| vot, majoritate | nu; cu trei noduri publice majoritatea rămâne 2 din 3, cu sau fără el |
+| primar | niciodată |
+| balansarea vizitatorilor | nu participă |
+
+## Cu internetul căzut
+
+- Clusterul nu îl așteaptă: scrierile celorlalte noduri merg mai departe, fără întârziere.
+- El răspunde în continuare la citiri, cu datele pe care le are.
+- **Scrierile făcute prin el sunt refuzate (503)** până revine legătura.
+- La revenire ia din jurnal ce a pierdut sau, dacă jurnalul (`logKeep`) nu mai ajunge, o copie
+  completă. Află singur și dacă între timp s-a schimbat primarul sau lista nodurilor.
+
+## Instalare
+
+1. Puneți aplicația pe server, cu o bază de date **goală**, și deschideți acolo `cluster-setup.php`.
+2. Bifați **intră într-un cluster existent**, apoi completați adresa unui nod din cluster, cheia
+   clusterului, codul de instalare și baza de date. Adresa nodului este cea din rețeaua locală.
+3. Programați tick-ul în fiecare minut, pe server sau pe alt calculator din rețea:
+   `curl -s "http://adresa-locală/cluster/tick?key=…"`. Fără el nodul nu este conectat.
+
+Nodurile publice trebuie să răspundă toate și să aibă aceeași listă. Serverul trebuie să își poată
+deschide propria adresă: așa ajung la pagina lui de administrare cererile venite din cluster.
+
+## Ce nu trebuie sincronizat pe el
+
+În `.env` al nodului din spatele NAT-ului (pe celelalte noduri nu au efect):
+
+```ini
+cluster.natExcludeTables = "istoric_awb,loguri"
+cluster.natExcludeWritable = "orders,uploads/tmp"
+```
+
+**Tabele** (nume exacte, fără prefix)
+
+- Rândurile lor nu sunt trimise nodului, nici în copia completă. În jurnalul lui ajung doar numele tabelei și cheia rândului.
+- Tabela există totuși pe nod, goală la început, ca aplicația să meargă; coloanele noi apar și acolo.
+- Programele de pe nod pot scrie în ea; ce scriu rămâne doar acolo. Scrierile venite din browser merg
+  în continuare la primar.
+- Ștergerea tabelei în cluster nu o șterge și de pe nod.
+- Scoasă din listă, tabela este din nou sincronizată: nodul ia singur o copie completă, iar ce avea
+  doar el în ea se pierde.
+- Nu excludeți o tabelă în care nodul scrie rânduri legate prin cheie străină, fără `CASCADE`, de o tabelă
+  sincronizată: ștergerea rândului părinte ar fi refuzată acolo.
+
+**Subdirectoare din `writable`** (contează doar cu [sincronizarea fișierelor](files.md) pornită)
+
+- Căi față de `writable`, cu tot ce conțin; se poate folosi `*`.
+- Ce are nodul în ele rămâne neatins. Scoase din listă, devin din nou ca pe primar.
+
+Modificările se aplică de la tick-ul următor. **Verifică acum** arată lista și semnalează tabelele care nu există.
+
+## Setări
+
+| Setare | Implicit | Descriere |
+|---|---|---|
+| `natWait` | `25` | Cât ține o cerere deschisă (secunde); micșorați-o dacă hostingul întrerupe cererile lungi |
+| `natExcludeTables` | `[]` | Tabele pe care nodul nu le urmează |
+| `natExcludeWritable` | `[]` | Subdirectoare din `writable` pe care nu le urmează |
+| `natRun` | `57` | Cât ține conexiunile un tick (secunde), adică până la următorul |
+
+Fiecare nod public ține ocupat un proces PHP cât timp nodul este conectat; în așteptare nu
+folosește baza de date.

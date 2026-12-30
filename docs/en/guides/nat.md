@@ -1,0 +1,81 @@
+# A node behind a NAT
+
+A server that cannot be reached from the internet (in an office, without a public address) can be a
+node of the cluster. It is listed without an address:
+
+```ini
+cluster.nodes = "n1=https://n1.example.com/,n2=https://n2.example.com/,n3=https://n3.example.com/,office=nat"
+```
+
+It opens all the connections: it keeps one request open to every node with a public address, receives
+through it what would have been sent to its own address, and returns the answers the same way. A write
+in the cluster usually reaches it in less than a second.
+
+## What it does and does not do
+
+| | |
+|---|---|
+| receives data, verifies it, takes full copies | like any replica |
+| writes made through it | are forwarded to the primary, as from any replica |
+| stop, start, edit, remove, check | from the page of any node, while it is connected |
+| votes, majority | no; with three public nodes the majority stays 2 of 3, with or without it |
+| primary | never |
+| visitor balancing | takes no part |
+
+## When its internet is down
+
+- The cluster does not wait for it: writes on the other nodes go on without delay.
+- It still answers reads, with the data it has.
+- **Writes made through it are refused (503)** until the connection is back.
+- Afterwards it takes what it missed from the log or, if the log (`logKeep`) does not reach that far
+  back, a full copy. It also learns by itself that the primary or the node list has changed.
+
+## Installation
+
+1. Put the application on the server, with an **empty** database, and open `cluster-setup.php` there.
+2. Tick **join an existing cluster**, then fill in the address of a node of the cluster, the cluster
+   key, the installation code and the database. The node's address is the one in the local network.
+3. Schedule the tick every minute, on the server or another computer in the network:
+   `curl -s "http://local-address/cluster/tick?key=…"`. Without it the node is not connected.
+
+All public nodes must answer and have the same list. The server must be able to open its own address:
+that is how requests from the cluster reach its administration page.
+
+## What it should not follow
+
+In the `.env` of the node behind the NAT (no effect on the other nodes):
+
+```ini
+cluster.natExcludeTables = "awb_history,logs"
+cluster.natExcludeWritable = "orders,uploads/tmp"
+```
+
+**Tables** (exact names, without the prefix)
+
+- Their rows are not sent to the node, not in a full copy either. Its log only gets the table name and the key of the row.
+- The table still exists on the node, empty at first, so that the application works; new columns appear there too.
+- Programs on the node may write to it; what they write stays there. Writes from a browser still go to the primary.
+- Dropping the table in the cluster does not drop it on the node.
+- Taken off the list, the table is followed again: the node takes a full copy by itself, and what only
+  it had in the table is lost.
+- Do not exclude a table in which the node writes rows tied by a foreign key without `CASCADE` to a
+  replicated table: deleting the parent row would be refused there.
+
+**Subfolders of `writable`** (they matter only with [file synchronisation](files.md) on)
+
+- Paths from `writable`, with everything in them; `*` may be used.
+- What the node has in them is left alone. Taken off the list, they become the same as on the primary again.
+
+Changes apply from the next tick. **Check now** shows the list and points out tables that do not exist.
+
+## Settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `natWait` | `25` | How long a request is kept open (seconds); lower it if the hosting cuts long requests |
+| `natExcludeTables` | `[]` | Tables the node does not follow |
+| `natExcludeWritable` | `[]` | Subfolders of `writable` it does not follow |
+| `natRun` | `57` | How long one tick keeps the connections (seconds), that is until the next one |
+
+Every public node keeps one PHP process busy while the node is connected; it does not use the database
+while waiting.

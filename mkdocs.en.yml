@@ -1,0 +1,94 @@
+site_name: CodeIgniter 4 Cluster
+site_description: A cluster on ordinary LAMP hosting, for CodeIgniter 4
+docs_dir: docs/en
+site_dir: site/en
+
+theme:
+  name: material
+  language: en
+  icon:
+    logo: material/server-network
+    alternate: material/translate
+  font:
+    text: Raleway
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: codeigniter
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Light theme
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.top
+    - navigation.sections
+    - search.suggest
+    - search.highlight
+
+extra:
+  generator: false
+  alternate:
+    - name: Română
+      link: ../index.html
+      lang: ro
+    - name: English
+      link: index.html
+      lang: en
+
+extra_css:
+  - assets/css/codeigniter.css
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - tables
+  - toc:
+      permalink: true
+
+plugins:
+  - search:
+      lang: en
+  - offline
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - getting_started/concepts.md
+      - getting_started/install.md
+      - getting_started/configuration.md
+  - Quick start:
+      - quick_start_guide/browser_setup.md
+      - quick_start_guide/first_cluster.md
+      - quick_start_guide/replicating_data.md
+  - Customization:
+      - customization/views.md
+      - customization/runtime_settings.md
+  - Guides:
+      - guides/failover.md
+      - guides/consistency.md
+      - guides/balancing.md
+      - guides/files.md
+      - guides/nat.md
+      - guides/monitoring.md
+      - guides/api.md
+      - guides/security.md
+      - guides/testing.md
+  - Reference:
+      - references/commands.md
+      - references/routes.md
+      - references/jobs.md
+      - references/classes.md
+      - references/events.md
+      - references/database.md
+  - Limitations: limitations.md

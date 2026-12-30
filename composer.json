@@ -1,0 +1,25 @@
+{
+    "name": "ci4-cluster/cluster",
+    "description": "Cluster for CodeIgniter 4 on plain LAMP/FTP hosting: PHP gateway, visitor balancing, database replication and failover, built on Shield, Settings, Tasks and Queue",
+    "version": "1.0.0",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.2",
+        "ext-curl": "*",
+        "ext-mbstring": "*",
+        "codeigniter4/queue": "^1.0",
+        "codeigniter4/settings": "^2.2",
+        "codeigniter4/shield": "^1.2",
+        "codeigniter4/tasks": "^1.0"
+    },
+    "require-dev": {
+        "codeigniter4/framework": "^4.7"
+    },
+    "autoload": {
+        "psr-4": {
+            "CI4Cluster\\": "src/"
+        }
+    },
+    "minimum-stability": "stable"
+}
