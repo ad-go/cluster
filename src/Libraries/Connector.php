@@ -146,7 +146,7 @@ class Connector
     }
 
     /**
-     * natExcludeTables changed: a table no longer followed loses its triggers; one
+     * natExcludeTables or natIncludeTables changed: a table no longer followed loses its triggers; one
      * followed again misses rows nobody sent, which only a full copy brings.
      */
     private function exclusions(): void
@@ -154,14 +154,21 @@ class Connector
         $file  = $this->cluster->directory() . 'nat-exclude.json';
         $now   = $this->cluster->excludedTables();
         $known = (array) json_decode((string) @file_get_contents($file), true);
+        $rule  = $this->cluster->tableRule();
 
-        if ($known === $now) {
+        if ($known === $rule) {
             return;
         }
 
         $this->cluster->capture->refresh();
 
-        if (array_diff($known, $now) !== [] && $this->cluster->state()['role'] === 'replica') {
+        // Is anything followed now that was left out before?
+        $only = static fn (array $list): bool => str_starts_with((string) ($list[0] ?? ''), '+');
+        $more = $known !== [] && ($only($known)
+            ? ! $only($rule) || array_diff($rule, $known) !== []
+            : $only($rule) || array_diff($known, $rule) !== []);
+
+        if ($more && $this->cluster->state()['role'] === 'replica') {
             $this->cluster->snapshot->discard();
 
             if (in_array($this->cluster->state()['sync'], ['ok', 'behind'], true)) {
@@ -171,7 +178,7 @@ class Connector
             $this->cluster->queue(ResyncNode::NAME);
         }
 
-        file_put_contents($file, json_encode($now));
+        file_put_contents($file, json_encode($rule));
         log_message('notice', 'cluster: tables not followed by this node: {tables}', ['tables' => $now === [] ? '-' : implode(', ', $now)]);
     }
 
@@ -231,7 +238,7 @@ class Connector
                 try {
                     $start('wait', $node, 'cluster/wait', [
                         'seconds' => $seconds, 'replies' => (object) ($replies[$node] ?? []), 'nodes' => $config->nodes,
-                        'without' => $this->cluster->excludedTables(),
+                        'without' => $this->cluster->tableRule(),
                         'busy'    => isset($beating[$node]) || $config->stopped,
                     ], $seconds + $config->timeout);
                     $waiting[$node] = true;
@@ -391,7 +398,7 @@ class Connector
         $known->changed = $changed;
         $env            = (string) @file_get_contents($file);
         $value          = static fn (string $name): string => preg_match('/^\s*' . preg_quote($name, '/') . '\s*=\s*(["\']?)(.*?)\1\s*$/m', $env, $m) === 1 ? $m[2] : '';
-        $database       = preg_match_all('/^\s*(?:database\.|cluster[._]natExclude).*$/m', $env, $m) > 0 ? implode("\n", $m[0]) : '';
+        $database       = preg_match_all('/^\s*(?:database\.|cluster[._]nat(?:Ex|In)clude).*$/m', $env, $m) > 0 ? implode("\n", $m[0]) : '';
 
         if ($value('cluster.nodes') !== '') {
             $this->cluster->config->nodes = $value('cluster.nodes');

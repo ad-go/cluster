@@ -38,13 +38,36 @@ o cale din folderul aplicației (`writable/logs`).
 Sesiunile din `writable/session` sunt incluse: cu sesiuni pe fișiere, utilizatorii rămân
 autentificați după un failover. Ca să le lăsați locale, adăugați `writable/session` la `fileExclude`.
 
-Cele trei opțiuni se pot schimba din mers, cu `setting()`, pe primar; replicile folosesc
+Aceste opțiuni și `fileNewerThan` se pot schimba din mers, cu `setting()`, pe primar; replicile folosesc
 lista primită de la el:
 
 ```php
 setting('Cluster.files', false);                       // pauză
 setting('Cluster.fileExclude', ['.git', 'writable/cache', 'writable/logs', 'writable/debugbar', 'writable/session']);
 ```
+
+## Doar fișierele recente
+
+```
+cluster.fileNewerThan = "3m"
+```
+
+| Valoare | Se sincronizează fișierele modificate în |
+|---|---|
+| gol (implicit) | orice moment |
+| `1m` | ultima lună |
+| `3m` | ultimele 3 luni |
+| `6m` | ultimele 6 luni |
+| `1y` | ultimul an |
+
+Contează data modificării fișierului pe primar. Fișierele mai vechi rămân cum sunt pe fiecare
+nod: nu sunt copiate, înlocuite sau șterse, nici dacă le ștergeți pe primar. Limita se mută o
+dată pe zi, la miezul nopții (UTC). O valoare scrisă greșit oprește sincronizarea cu o eroare.
+
+- Un fișier urcat prin FTP primește, de regulă, data urcării, deci este socotit nou.
+- Toate nodurile trebuie să aibă o versiune a pachetului care cunoaște setarea; unul mai vechi
+  nu mai primește fișiere cât timp filtrul este pus (starea `old-package`).
+- Ce a fost copiat și apoi a depășit vârsta rămâne pe replici.
 
 ## Actualizarea codului
 
@@ -79,6 +102,7 @@ Pagina de control, `cluster-setup.php` și `cluster/api/status` arată pentru fi
 | `ok` | fișierele sunt cele ale primarului |
 | `syncing` | mai sunt fișiere de luat |
 | `held` | la zi, dar cu ștergeri reținute |
+| `old-package` | nodul are o versiune prea veche pentru `fileNewerThan` |
 | `indexing` | primarul încă își citește fișierele noi |
 
 ## Limite

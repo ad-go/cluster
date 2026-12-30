@@ -38,13 +38,37 @@ a path from the application folder (`writable/logs`).
 The sessions in `writable/session` are included: with file sessions, users stay logged in
 after a failover. To keep them local, add `writable/session` to `fileExclude`.
 
-The three options can be changed at runtime, with `setting()`, on the primary; replicas
+These options and `fileNewerThan` can be changed at runtime, with `setting()`, on the primary; replicas
 use the list they receive from it:
 
 ```php
 setting('Cluster.files', false);                       // pause
 setting('Cluster.fileExclude', ['.git', 'writable/cache', 'writable/logs', 'writable/debugbar', 'writable/session']);
 ```
+
+## Recent files only
+
+```
+cluster.fileNewerThan = "3m"
+```
+
+| Value | Synchronised are the files changed in |
+|---|---|
+| empty (default) | any time |
+| `1m` | the last month |
+| `3m` | the last 3 months |
+| `6m` | the last 6 months |
+| `1y` | the last year |
+
+What counts is the modification date of the file on the primary. Older files are left as they
+are on every node: they are not copied, replaced or removed, not even when you delete them on
+the primary. The limit moves once a day, at midnight (UTC). A mistyped value stops the
+synchronisation with an error.
+
+- A file uploaded by FTP usually gets the date of the upload, so it counts as new.
+- All nodes need a version of the package that knows the setting; an older one gets no files
+  while the filter is set (state `old-package`).
+- What was copied and has since passed the age stays on the replicas.
 
 ## Updating the code
 
@@ -81,6 +105,7 @@ The control page, `cluster-setup.php` and `cluster/api/status` show for every no
 | `ok` | the files are those of the primary |
 | `syncing` | there are files left to take |
 | `held` | up to date, but with removals held back |
+| `old-package` | the node runs a version too old for `fileNewerThan` |
 | `indexing` | the primary is still reading its new files |
 
 ## Limits

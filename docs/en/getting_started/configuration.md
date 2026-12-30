@@ -51,6 +51,7 @@ Timings must be identical on all nodes, with `electionTimeout > leaseSeconds`.
 | `filePaths` | `['app', 'public', 'vendor', 'writable', 'spark', 'composer.json', 'composer.lock']` | Folders and files kept the same, relative to the application folder |
 | `fileExclude` | `['.git', 'writable/cache', 'writable/logs', 'writable/debugbar']` | Left alone on every node; a pattern without `/` is tried on any name of a path |
 | `fileChunk` | `524288` | Bytes of file content per request |
+| `fileNewerThan` | `''` | Only recently changed files: `1m`, `3m`, `6m`, `1y`; empty = all |
 | `fileTrashDays` | `7` | Days a replaced or removed file stays in the trash; 0 = not kept |
 
 ## Balancing visitors
@@ -96,7 +97,9 @@ Timings must be identical on all nodes, with `electionTimeout > leaseSeconds`.
 | `natWait` | `25` | How long a [node behind a NAT](../guides/nat.md) keeps a request open (seconds) |
 | `natRun` | `57` | How long one tick of it keeps the connections (seconds) |
 | `natExcludeTables` | `[]` | Only in its `.env`: tables it does not follow |
+| `natIncludeTables` | `[]` | Only these tables; ignored when `natExcludeTables` is set |
 | `natExcludeWritable` | `[]` | Only in its `.env`: subfolders of `writable` it does not follow |
+| `natIncludeWritable` | `[]` | Only these folders of `writable`; ignored when `natExcludeWritable` is set |
 
 ## Queue and Tasks
 

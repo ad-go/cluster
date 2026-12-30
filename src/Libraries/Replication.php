@@ -213,7 +213,7 @@ class Replication
         }
 
         foreach ($entries as $i => $entry) {
-            if (in_array($entry['tbl'], $without, true) && ! in_array($entry['op'], ['define', 'drop', 'alter'], true)) {
+            if (Cluster::skips($without, (string) $entry['tbl']) && ! in_array($entry['op'], ['define', 'drop', 'alter'], true)) {
                 $entries[$i]['payload'] = null;
             }
         }
@@ -433,12 +433,11 @@ class Replication
             if ($new !== []) {
                 $this->cluster->capture->applying(function () use ($new): void {
                     $db       = $this->cluster->connection();
-                    $excluded = $this->cluster->excludedTables();
-                    $parents  = $excluded === [] ? [] : $this->cluster->capture->schema()['parents'];
+                    $parents = $this->cluster->tableRule() === [] ? [] : $this->cluster->capture->schema()['parents'];
 
                     foreach ($new as $entry) {
                         // Its parent row may be in a table this node does not follow
-                        $orphan = $entry['op'] !== 'delete' && array_intersect($parents[$entry['tbl']] ?? [], $excluded) !== [];
+                        $orphan = $entry['op'] !== 'delete' && array_filter($parents[$entry['tbl']] ?? [], $this->cluster->excludes(...)) !== [];
 
                         if ($orphan) {
                             $db->disableForeignKeyChecks();

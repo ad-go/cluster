@@ -97,7 +97,7 @@ class Snapshot
                 do {
                     clearstatcache();
                     $have  = $id !== '' && is_file($part) ? filesize($part) : 0;
-                    $reply = $this->cluster->replication->send($peer, 'cluster/snapshot', ['id' => $id, 'offset' => $have, 'without' => $this->cluster->excludedTables()]);
+                    $reply = $this->cluster->replication->send($peer, 'cluster/snapshot', ['id' => $id, 'offset' => $have, 'without' => $this->cluster->tableRule()]);
                     $ready = ($reply['status'] ?? '') === 'ok';
 
                     if (! $ready && ($reply['status'] ?? '') !== 'building') {
@@ -293,7 +293,7 @@ class Snapshot
 
             $state['entry'] = $state['head'] > 0 ? $this->cluster->replication->entry($state['head']) : null;
 
-            return [$state, array_values(array_diff($this->cluster->tables(), $without)), $this->cluster->capture->definitions()];
+            return [$state, array_values(array_filter($this->cluster->tables(), static fn (string $table): bool => ! Cluster::skips($without, $table))), $this->cluster->capture->definitions()];
         });
 
         $id     = $state['head'] . '-' . bin2hex(random_bytes(8));

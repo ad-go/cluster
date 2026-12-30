@@ -255,33 +255,97 @@ class Cluster
     }
 
     /**
-     * The tables this node, behind a NAT, does not follow.
+     * What a node behind a NAT asks not to be sent: the names in
+     * natExcludeTables or, only when that is empty, "+name" for each table in
+     * natIncludeTables, the only ones it wants. See skips().
+     *
+     * @return list<string>
+     */
+    public function tableRule(): array
+    {
+        if (! $this->isNat()) {
+            return [];
+        }
+
+        $rule = $this->config->natExcludeTables !== []
+            ? $this->config->natExcludeTables
+            : array_map(static fn (string $table): string => '+' . $table, $this->config->natIncludeTables);
+        $rule = array_values(array_unique($rule));
+        sort($rule);
+
+        return $rule;
+    }
+
+    /** Does a rule of tableRule() leave this table out? */
+    public static function skips(array $rule, string $table): bool
+    {
+        if ($rule === []) {
+            return false;
+        }
+
+        return str_starts_with((string) $rule[0], '+') ? ! in_array('+' . $table, $rule, true) : in_array($table, $rule, true);
+    }
+
+    /** Is this a table this node does not follow? Also true of one it does not have yet */
+    public function excludes(string $table): bool
+    {
+        return self::skips($this->tableRule(), $table);
+    }
+
+    /**
+     * The tables this node, behind a NAT, does not follow, by name.
      *
      * @return list<string>
      */
     public function excludedTables(): array
     {
-        $tables = $this->isNat() ? array_values(array_unique($this->config->natExcludeTables)) : [];
+        $rule = $this->tableRule();
+
+        if ($rule === [] || ! str_starts_with($rule[0], '+')) {
+            return $rule;
+        }
+
+        $prefix = $this->connection()->getPrefix();
+        $tables = [];
+
+        foreach ($this->connection()->listTables() ?: [] as $real) {
+            $name = substr($real, strlen($prefix));
+
+            if (($prefix === '' || str_starts_with($real, $prefix)) && ! str_starts_with($real, 'sqlite_')
+                && ! in_array($name, Capture::LOCAL, true) && self::skips($rule, $name)) {
+                $tables[] = $name;
+            }
+        }
+
         sort($tables);
 
         return $tables;
     }
 
     /**
-     * The folders this node, behind a NAT, does not follow, from the application folder.
+     * The folders this node, behind a NAT, does not follow, from the application
+     * folder: those in natExcludeWritable or, only when that is empty, "+folder"
+     * for each in natIncludeWritable, the only ones of writable it wants.
      *
      * @return list<string>
      */
     public function excludedFolders(): array
     {
+        if (! $this->isNat()) {
+            return [];
+        }
+
+        $only    = $this->config->natExcludeWritable === [];
         $folders = [];
 
-        foreach ($this->isNat() ? $this->config->natExcludeWritable : [] as $folder) {
+        foreach ($only ? $this->config->natIncludeWritable : $this->config->natExcludeWritable as $folder) {
             $folder = trim(str_replace('\\', '/', $folder), '/ ');
             $folder = str_starts_with($folder, 'writable/') ? substr($folder, strlen('writable/')) : $folder;
 
             if ($folder !== '' && $folder !== 'writable') {
-                $folders[] = 'writable/' . $folder;
+                $folders[] = ($only ? '+' : '') . 'writable/' . $folder;
+            } elseif ($only && $folder === 'writable') {
+                return []; // all of it
             }
         }
 

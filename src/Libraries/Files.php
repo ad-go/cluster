@@ -58,7 +58,7 @@ class Files
     /**
      * What is synchronised, as the primary sees it: the replicas use its answer.
      *
-     * @return array{paths: list<string>, exclude: list<string>}
+     * @return array{paths: list<string>, exclude: list<string>, since: int}
      */
     public function scope(): array
     {
@@ -67,7 +67,29 @@ class Files
             (array) $value,
         ), static fn (string $v): bool => $v !== ''));
 
-        return ['paths' => $list($this->option('filePaths')), 'exclude' => $list($this->option('fileExclude'))];
+        return ['paths' => $list($this->option('filePaths')), 'exclude' => $list($this->option('fileExclude')), 'since' => $this->since()];
+    }
+
+    /**
+     * The oldest modification time that is synchronised; 0 = no limit. Counted
+     * from midnight (UTC), so that the files in scope change once a day.
+     */
+    private function since(): int
+    {
+        $age = strtolower(trim((string) $this->option('fileNewerThan')));
+
+        if ($age === '') {
+            return 0;
+        }
+
+        // Never "all files" by mistake
+        if (preg_match('/^([1-9]\d{0,2})([dmy])$/', $age, $m) !== 1) {
+            throw new ClusterException('cluster.fileNewerThan must be like "1m", "3m", "6m" or "1y", not "' . $age . '"');
+        }
+
+        $unit = ['d' => 'day', 'm' => 'month', 'y' => 'year'][$m[2]];
+
+        return (int) strtotime("-{$m[1]} {$unit}", intdiv(time(), 86400) * 86400);
     }
 
     /**
@@ -120,7 +142,13 @@ class Files
 
         switch ($request['op'] ?? '') {
             case 'head':
-                $scope              = $this->scope();
+                $scope = $this->scope();
+
+                // A node that does not know about ages would remove the old files
+                if ($scope['since'] > 0 && empty($request['ages'])) {
+                    return ['status' => 'old-package'];
+                }
+
                 [$files, $complete] = $this->scan($scope, microtime(true) + self::INDEX_SECONDS);
 
                 if (! $complete) {
@@ -162,6 +190,16 @@ class Files
                 }
 
                 return ['status' => 'ok', 'entries' => $entries, 'more' => false];
+
+            // Which of these are here: a replica asks before removing what the list
+            // does not have, as a file may be missing from it only for its age
+            case 'exists':
+                $scope = $this->scope();
+
+                return ['status' => 'ok', 'paths' => array_values(array_filter(
+                    (array) ($request['paths'] ?? []),
+                    fn ($path): bool => is_string($path) && $this->inScope($path, $scope) && is_file($this->root() . '/' . $path),
+                ))];
 
             case 'read':
                 $manifest = $this->read('manifest.json')['files'] ?? [];
@@ -211,7 +249,7 @@ class Files
         $peer  = $this->cluster->peer($state['primary_name']);
         $until = microtime(true) + $this->cluster->config->jobBudget;
         $without = $this->cluster->excludedFolders();
-        $head    = $this->ask($peer, ['op' => 'head', 'without' => $without]);
+        $head    = $this->ask($peer, ['op' => 'head', 'without' => $without, 'ages' => true]);
 
         if ($head['status'] !== 'ok') {
             // off, indexing, not-primary: nothing to do for now
@@ -220,11 +258,14 @@ class Files
             return false;
         }
 
-        $scope             = ['paths' => array_filter((array) $head['scope']['paths'], is_string(...)), 'exclude' => [...array_filter((array) $head['scope']['exclude'], is_string(...)), ...$without]];
+        $scope             = ['paths' => array_filter((array) $head['scope']['paths'], is_string(...)), 'exclude' => [...array_filter((array) $head['scope']['exclude'], is_string(...)), ...$without], 'since' => (int) ($head['scope']['since'] ?? 0)];
         [$mine, $complete] = $this->scan($scope, $until);
         $plan              = $this->read('plan.json');
 
-        if ($complete && $this->digest($mine) === $head['goal']) {
+        // Old on the primary, newer here: left as they are, not compared
+        $kept = $scope['since'] > 0 ? array_flip($this->read('kept.json')) : [];
+
+        if ($complete && $this->digest(array_diff_key($mine, $kept)) === $head['goal']) {
             $this->note(['status' => 'ok', 'at' => time(), 'digest' => $head['digest'], 'pending' => 0]);
             @unlink($this->folder() . 'plan.json');
             $this->emptyTrash();
@@ -321,6 +362,23 @@ class Files
 
         $delete = array_keys(array_diff_key($mine, $theirs));
         $held   = 0;
+        $kept   = [];
+
+        if ($scope['since'] > 0) {
+            foreach (array_chunk($delete, self::PAGE) as $paths) {
+                $reply = $this->ask($peer, ['op' => 'exists', 'paths' => $paths]);
+
+                if ($reply['status'] !== 'ok') {
+                    return null;
+                }
+
+                array_push($kept, ...array_values(array_intersect($paths, (array) $reply['paths'])));
+            }
+
+            $delete = array_values(array_diff($delete, $kept));
+        }
+
+        $this->write('kept.json', $kept);
 
         // A primary with an empty or unmounted folder must not empty the others
         if (! $force && count($delete) > max(20, (int) (0.3 * count($mine)))) {
@@ -424,7 +482,7 @@ class Files
     // ---------------------------------------------------- the file system
 
     /**
-     * The files in scope: path => [size, mtime, mode, hash]. The hash is null
+     * The files in scope (not older than "since"): path => [size, mtime, mode, hash]. The hash is null
      * for files there was no time to read (then "complete" is false).
      *
      * @return array{0: array<string, array{0: int, 1: int, 2: int, 3: string|null}>, 1: bool}
@@ -462,7 +520,7 @@ class Files
 
             $stat = @stat($full);
 
-            if ($stat === false || ! is_file($full)) {
+            if ($stat === false || ! is_file($full) || $stat['mtime'] < ($scope['since'] ?? 0)) {
                 return;
             }
 
@@ -546,7 +604,14 @@ class Files
             return true;
         }
 
-        foreach ($exclude as $pattern) {
+        // "+folder": of writable, only these are wanted (natIncludeWritable)
+        $only = array_filter($exclude, static fn (string $pattern): bool => str_starts_with($pattern, '+'));
+
+        if ($only !== [] && $names[0] === 'writable' && ! $this->wanted($names, $only)) {
+            return true;
+        }
+
+        foreach (array_diff($exclude, $only) as $pattern) {
             if (str_contains($pattern, '/')) {
                 if ($path === $pattern || str_starts_with($path, $pattern . '/') || fnmatch($pattern, $path)) {
                     return true;
@@ -557,6 +622,23 @@ class Files
                         return true;
                     }
                 }
+            }
+        }
+
+        return false;
+    }
+
+    /** Is the path inside one of the "+folders", or a folder on the way to one? */
+    private function wanted(array $names, array $only): bool
+    {
+        foreach ($only as $pattern) {
+            $parts = explode('/', substr($pattern, 1));
+
+            for ($i = min(count($names), count($parts)) - 1; $i >= 0 && fnmatch($parts[$i], $names[$i]); $i--) {
+            }
+
+            if ($i < 0) {
+                return true;
             }
         }
 

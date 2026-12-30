@@ -43,7 +43,7 @@ use Throwable;
 class Capture
 {
     /** Tables that are never replicated */
-    private const LOCAL = ['cluster_state', 'cluster_mode', 'cluster_log', 'cluster_peers', 'cluster_changes', 'cluster_rows', 'queue_jobs', 'queue_jobs_failed', 'migrations'];
+    public const LOCAL = ['cluster_state', 'cluster_mode', 'cluster_log', 'cluster_peers', 'cluster_changes', 'cluster_rows', 'queue_jobs', 'queue_jobs_failed', 'migrations'];
 
     /** Between the values of a primary key of several columns */
     public const SEPARATOR = "\x1f";
@@ -112,8 +112,8 @@ class Capture
 
         $db     = $this->cluster->connection();
         $prefix = $db->getPrefix();
-        $local  = $this->local();
         $db->resetDataCache();
+        $local  = $this->local();
         $tables = $parents = [];
 
         foreach ($db->listTables() as $real) {
@@ -834,7 +834,7 @@ class Capture
     private function changed(array $names, array $tables): bool
     {
         $db    = $this->cluster->connection();
-        $names = array_values(array_diff($names, $this->local()));
+        $names = array_values(array_filter(array_diff($names, $this->local()), fn (string $name): bool => ! $this->cluster->excludes($name)));
 
         if ($names === []) {
             return false;
@@ -1228,7 +1228,7 @@ class Capture
             return;
         }
 
-        if (in_array($table, $this->local(), true)) {
+        if (in_array($table, $this->local(), true) || $this->cluster->excludes($table)) {
             $this->follow($entry);
 
             return;
@@ -1271,14 +1271,14 @@ class Capture
     }
 
     /**
-     * A table this node does not follow (natExcludeTables): the application still
+     * A table this node does not follow (natExcludeTables, natIncludeTables): the application still
      * expects it, with all its columns. What is in it stays; it is never dropped.
      */
     private function follow(array $entry): void
     {
         $table = (string) $entry['tbl'];
 
-        if (! in_array($table, $this->cluster->excludedTables(), true) || $entry['op'] === 'drop') {
+        if (! $this->cluster->excludes($table) || $entry['op'] === 'drop') {
             return;
         }
 
@@ -1553,9 +1553,9 @@ class Capture
                 continue;
             }
 
-            if (in_array($table, $this->local(), true)) {
+            if (in_array($table, $this->local(), true) || $this->cluster->excludes((string) $table)) {
                 // Not followed here, but the application expects it: made once, empty
-                if (in_array($table, $this->cluster->excludedTables(), true) && ! $db->tableExists($table, false)) {
+                if ($this->cluster->excludes((string) $table) && ! $db->tableExists($table, false)) {
                     $work[$table] = $definition['sql'];
                 }
 

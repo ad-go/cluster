@@ -170,8 +170,8 @@ class Doctor
         // A name that does not exist is most likely a mistake
         if (($excluded = [...$this->cluster->excludedTables(), ...$this->cluster->excludedFolders()]) !== []) {
             $db->resetDataCache();
-            $unknown = array_filter($this->cluster->excludedTables(), static fn (string $table): bool => ! $db->tableExists($table, false));
-            $add('excluded', $unknown === [] ? true : null, implode(', ', $excluded) . ($unknown === [] ? '' : '; no such table: ' . implode(', ', $unknown)));
+            $unknown = array_filter(array_map(static fn (string $table): string => ltrim($table, '+'), $this->cluster->tableRule()), static fn (string $table): bool => ! $db->tableExists($table, false));
+            $add('excluded', $unknown === [] ? true : null, str_replace('+', 'only ', implode(', ', $excluded)) . ($unknown === [] ? '' : '; no such table: ' . implode(', ', $unknown)));
         }
 
         // Those behind a NAT come to the nodes that can be reached

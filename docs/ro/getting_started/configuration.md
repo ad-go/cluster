@@ -51,6 +51,7 @@ Temporizările trebuie să fie identice pe noduri, cu `electionTimeout > leaseSe
 | `filePaths` | `['app', 'public', 'vendor', 'writable', 'spark', 'composer.json', 'composer.lock']` | Foldere și fișiere sincronizate, relativ la folderul aplicației |
 | `fileExclude` | `['.git', 'writable/cache', 'writable/logs', 'writable/debugbar']` | Lăsate în pace pe fiecare nod; un tipar fără `/` se încearcă pe orice nume din cale |
 | `fileChunk` | `524288` | Octeți de conținut de fișier pe cerere |
+| `fileNewerThan` | `''` | Doar fișierele modificate recent: `1m`, `3m`, `6m`, `1y`; gol = toate |
 | `fileTrashDays` | `7` | Zile cât rămâne în coș un fișier înlocuit sau scos; 0 = nu se păstrează |
 
 ## Balansarea vizitatorilor
@@ -96,7 +97,9 @@ Temporizările trebuie să fie identice pe noduri, cu `electionTimeout > leaseSe
 | `natWait` | `25` | Cât ține deschisă o cerere un [nod din spatele unui NAT](../guides/nat.md) (secunde) |
 | `natRun` | `57` | Cât ține conexiunile un tick al lui (secunde) |
 | `natExcludeTables` | `[]` | Doar în `.env` al lui: tabele pe care nu le urmează |
+| `natIncludeTables` | `[]` | Doar aceste tabele; ignorată dacă există `natExcludeTables` |
 | `natExcludeWritable` | `[]` | Doar în `.env` al lui: subdirectoare din `writable` pe care nu le urmează |
+| `natIncludeWritable` | `[]` | Doar aceste subdirectoare din `writable`; ignorată dacă există `natExcludeWritable` |
 
 ## Queue și Tasks
 

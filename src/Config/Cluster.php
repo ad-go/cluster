@@ -12,7 +12,7 @@ use CodeIgniter\Config\BaseConfig;
  */
 class Cluster extends BaseConfig
 {
-    private const LISTS = ['localTables', 'localPaths', 'volatileColumns', 'stickyCookies', 'filePaths', 'fileExclude', 'natExcludeTables', 'natExcludeWritable'];
+    private const LISTS = ['localTables', 'localPaths', 'volatileColumns', 'stickyCookies', 'filePaths', 'fileExclude', 'natExcludeTables', 'natExcludeWritable', 'natIncludeTables', 'natIncludeWritable'];
 
     // ---- identity (set in .env) ----
 
@@ -123,7 +123,7 @@ class Cluster extends BaseConfig
      */
     public int $stickySeconds = 10;
 
-    // ---- files (the first three can also be changed at runtime with setting()) ----
+    // ---- files (files, filePaths, fileExclude and fileNewerThan can also be changed at runtime with setting()) ----
 
     /**
      * Keep the files of the application the same on all nodes: the primary is
@@ -140,6 +140,13 @@ class Cluster extends BaseConfig
      * of a path (".git", "*.tmp"); one with "/" is a path ("writable/logs").
      */
     public array $fileExclude = ['.git', 'writable/cache', 'writable/logs', 'writable/debugbar'];
+
+    /**
+     * Only files changed lately (by modification date): "1m", "3m", "6m" (months)
+     * or "1y". "" = all. Older files are left as they are on every node: they are
+     * not copied, replaced or removed.
+     */
+    public string $fileNewerThan = '';
 
     /** Bytes of file content per request */
     public int $fileChunk = 524288;
@@ -253,12 +260,24 @@ class Cluster extends BaseConfig
     public array $natExcludeTables = [];
 
     /**
+     * The other way round: the only tables this node follows. Ignored when
+     * $natExcludeTables is set.
+     */
+    public array $natIncludeTables = [];
+
+    /**
      * Only on that node (its .env): subfolders of writable/ it does not follow,
      * e.g. "orders,uploads/tmp". What it has in them is left alone.
      *
      * @var list<string>
      */
     public array $natExcludeWritable = [];
+
+    /**
+     * The only folders of writable this node follows; what is outside writable is
+     * not affected. Ignored when $natExcludeWritable is set.
+     */
+    public array $natIncludeWritable = [];
 
     // ---- queue and tasks ----
 

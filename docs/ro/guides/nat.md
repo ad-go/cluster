@@ -82,6 +82,21 @@ cluster.natExcludeTables = "istoric_awb,loguri"
 cluster.natExcludeWritable = "orders,uploads/tmp"
 ```
 
+Sau invers, doar ce să fie sincronizat:
+
+```ini
+cluster.natIncludeTables = "customers,products"
+cluster.natIncludeWritable = "orders"
+```
+
+- `natIncludeTables` este ignorată dacă există `natExcludeTables`; `natIncludeWritable` este
+  ignorată dacă există `natExcludeWritable`. Tabelele și directoarele se pot alege independent.
+- Cu `natIncludeTables`, și tabelele create mai târziu rămân nesincronizate pe nod.
+- Cu `natIncludeWritable`, din `writable` se sincronizează doar directoarele trecute; ce e în
+  afara lui `writable` (codul) nu este atins de setare.
+- Toate nodurile trebuie să aibă o versiune a pachetului care cunoaște `natIncludeTables`;
+  una mai veche i-ar trimite nodului toate rândurile.
+
 **Tabele** (nume exacte, fără prefix)
 
 - Rândurile lor nu sunt trimise nodului, nici în copia completă. În jurnalul lui ajung doar numele tabelei și cheia rândului.
@@ -107,7 +122,9 @@ Modificările se aplică de la tick-ul următor. **Verifică acum** arată lista
 |---|---|---|
 | `natWait` | `25` | Cât ține o cerere deschisă (secunde); micșorați-o dacă hostingul întrerupe cererile lungi |
 | `natExcludeTables` | `[]` | Tabele pe care nodul nu le urmează |
+| `natIncludeTables` | `[]` | Doar aceste tabele; ignorată dacă există `natExcludeTables` |
 | `natExcludeWritable` | `[]` | Subdirectoare din `writable` pe care nu le urmează |
+| `natIncludeWritable` | `[]` | Doar aceste subdirectoare din `writable`; ignorată dacă există `natExcludeWritable` |
 | `natRun` | `57` | Cât ține conexiunile un tick (secunde), adică până la următorul |
 
 Fiecare nod public ține ocupat un proces PHP cât timp nodul este conectat; în așteptare nu

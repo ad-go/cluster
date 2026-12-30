@@ -41,5 +41,16 @@ fs() { control 4 status | grep -o 'files: .*'; }
 check "fisierele sunt socotite la zi, nu mereu in urma" "until_ok 15 'tick; fs | grep -q \"files: ok\"'"
 sed -i '/^cluster.natExcludeWritable/d' $W/n4/.env
 check "scoase din lista: ajung si ele" "until_ok 30 'tick; [ -e $W/n4/writable/orders/2024/x.txt ] && [ -e $W/n4/writable/uploads/tmp/t.txt ]'"
+echo "== doar ce e trecut (natInclude*)"
+sed -i '/^cluster.natExclude/d' $W/n4/.env; printf 'cluster.natIncludeTables = "products"\ncluster.natIncludeWritable = "orders"\n' >> $W/n4/.env
+ticks 5
+exe 1 "INSERT INTO istoric VALUES (5,'secret-cinci',NULL)"; exe 1 "CREATE TABLE nou (id INTEGER PRIMARY KEY, txt VARCHAR(50))"; exe 1 "INSERT INTO nou VALUES (1,'ascuns-unu')"
+req -d name=include $(U 1)/add >/dev/null
+check "doar tabela trecuta primeste randuri" "until_ok 25 'tick; same4' && [ \$(n 4) = 4 ]"
+check "tabela noua exista, goala; randurile ei nu ajung" "until_ok 20 'tick; [ \"\$(q 4 \"select count(*) from nou\" 2>/dev/null)\" = 0 ]' && [ \$(q 2 'select count(*) from nou') = 1 ] && ! grep -aq -e secret-cinci -e ascuns-unu $W/n4/writable/node.db $W/n4/writable/node.db-wal 2>/dev/null"
+mk 1 orders/2025/y.txt doua; mk 1 uploads/b.txt nu; ticks 8
+check "din writable doar folderul trecut" "until_ok 20 'tick; [ -e $W/n4/writable/orders/2025/y.txt ]' && [ ! -e $W/n4/writable/uploads/b.txt ] && [ -e $W/n2/writable/uploads/b.txt ] && until_ok 15 'tick; fs | grep -q \"files: ok\"'"
+printf 'cluster.natExcludeTables = "nu"\n' >> $W/n4/.env
+check "cu natExcludeTables, natIncludeTables e ignorata" "until_ok 50 'tick; [ \$(n 4) = \$(n 1) ] && [ \"\$(q 4 \"select count(*) from nou\")\" = 1 ]'"
 check "fara erori in jurnale" "! grep -hE '^(CRITICAL|ERROR)' $W/n[124]/writable/logs/*.log | grep -vE 'no such table: cluster_|read-only|replica'"
 echo "trecute: $OK, picate: $BAD"

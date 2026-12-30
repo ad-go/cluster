@@ -3,7 +3,7 @@
 # șterse, mari, excluse, ștergeri reținute, schimbarea primarului.
 # Utilizare: files.sh <dir>   (vezi cluster.sh pentru pregătire)
 source "$(dirname "$0")/lib.sh"
-clean() { sed -i '/^cluster\.\(files\|filePaths\|fileExclude\|fileChunk\|jobBudget\)/d' $W/n*/.env; for i in 1 2 3; do rm -rf $W/n$i/writable/uploads/t $W/n$i/public/t $W/n$i/app/Views/t.php $W/n$i/writable/cluster/trash $W/n$i/writable/cluster/files; done; }
+clean() { sed -i '/^cluster\.\(files\|filePaths\|fileExclude\|fileChunk\|fileNewerThan\|jobBudget\)/d' $W/n*/.env; for i in 1 2 3; do rm -rf $W/n$i/writable/uploads/t $W/n$i/public/t $W/n$i/app/Views/t.php $W/n$i/writable/cluster/trash $W/n$i/writable/cluster/files; done; }
 trap 'for p in "${PID[@]}"; do kill -- -$p 2>/dev/null; done; clean' EXIT
 ENV() { for i in 1 2 3; do echo "cluster.$1" >> $W/n$i/.env; done; }
 on() { for i in 1 2 3; do [ -e "$W/n$i/$1" ] || return 1; done; }
@@ -52,6 +52,24 @@ check "stergerea in masa e retinuta si semnalata" "[ \$(ls $W/n2/public/t/multe 
 control 2 filesForce >/dev/null; ticks 3
 check "dupa confirmare pe nod: aplicata acolo, nu si pe celalalt" "[ ! -e $W/n2/public/t/multe ] && [ \$(ls $W/n3/public/t/multe | wc -l) = 60 ] && files 2 | grep -q 'files: ok'"
 control 3 filesForce >/dev/null; ticks 3
+
+echo "== doar fisierele recente"
+for i in 1 2 3; do mkdir -p $W/n$i/public/t/v; done
+echo vechi > $W/n1/public/t/v/doar-primar.txt; echo identic > $W/n1/public/t/v/urcat.txt
+echo identic > $W/n2/public/t/v/urcat.txt; echo al-meu > $W/n2/public/t/v/al-meu-vechi.txt
+touch -d '2 years ago' $W/n1/public/t/v/doar-primar.txt $W/n1/public/t/v/urcat.txt $W/n2/public/t/v/al-meu-vechi.txt
+ENV 'fileNewerThan = "3m"'; echo nou > $W/n1/public/t/v/nou.txt; echo strain > $W/n2/public/t/v/strain.txt; ticks 5
+check "fisierul recent ajunge" "[ \"\$(cat $W/n2/public/t/v/nou.txt)\" = nou ]"
+check "fisierul vechi nu se copiaza" "[ ! -e $W/n2/public/t/v/doar-primar.txt ]"
+check "vechi pe primar, cu data noua pe replica: ramane" "[ \"\$(cat $W/n2/public/t/v/urcat.txt)\" = identic ]"
+check "vechi doar pe replica: ramane" "[ -e $W/n2/public/t/v/al-meu-vechi.txt ]"
+check "nou doar pe replica: scos; starea e ok" "[ ! -e $W/n2/public/t/v/strain.txt ] && files 2 | grep -q 'files: ok'"
+rm $W/n1/public/t/v/nou.txt $W/n1/public/t/v/doar-primar.txt; ticks 4
+check "stergerea unui fisier recent ajunge pe replica" "[ ! -e $W/n2/public/t/v/nou.txt ] && [ -e $W/n2/public/t/v/urcat.txt ]"
+check "cerere de la un nod care nu stie de varsta: nu primeste lista" "ask '{\"op\":\"head\"}' | grep -q old-package"
+check "exists nu spune nimic despre ce nu se sincronizeaza" "ask '{\"op\":\"exists\",\"paths\":[\".env\",\"../n2/.env\"]}' | grep -q '\"paths\":\\[\\]'"
+sed -i '/^cluster\.fileNewerThan/d' $W/n*/.env; ticks 5
+check "fara filtru: se copiaza si cele vechi" "[ -e $W/n2/public/t/v/urcat.txt ] && [ ! -e $W/n2/public/t/v/al-meu-vechi.txt ]"
 
 echo "== lucru in portii"
 sed -i '/^cluster\.fileChunk/d' $W/n*/.env; ENV 'jobBudget = 1'; ENV 'fileChunk = 1500'

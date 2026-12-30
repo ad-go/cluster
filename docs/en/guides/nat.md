@@ -82,6 +82,21 @@ cluster.natExcludeTables = "awb_history,logs"
 cluster.natExcludeWritable = "orders,uploads/tmp"
 ```
 
+Or the other way round, only what is to be synchronised:
+
+```ini
+cluster.natIncludeTables = "customers,products"
+cluster.natIncludeWritable = "orders"
+```
+
+- `natIncludeTables` is ignored when `natExcludeTables` is set; `natIncludeWritable` is ignored
+  when `natExcludeWritable` is set. Tables and folders can be chosen independently.
+- With `natIncludeTables`, tables created later are not synchronised to the node either.
+- With `natIncludeWritable`, of `writable` only the listed folders are synchronised; what is
+  outside `writable` (the code) is not affected.
+- All nodes need a version of the package that knows `natIncludeTables`; an older one would
+  send the node all the rows.
+
 **Tables** (exact names, without the prefix)
 
 - Their rows are not sent to the node, not in a full copy either. Its log only gets the table name and the key of the row.
@@ -106,7 +121,9 @@ Changes apply from the next tick. **Check now** shows the list and points out ta
 |---|---|---|
 | `natWait` | `25` | How long a request is kept open (seconds); lower it if the hosting cuts long requests |
 | `natExcludeTables` | `[]` | Tables the node does not follow |
+| `natIncludeTables` | `[]` | Only these tables; ignored when `natExcludeTables` is set |
 | `natExcludeWritable` | `[]` | Subfolders of `writable` it does not follow |
+| `natIncludeWritable` | `[]` | Only these folders of `writable`; ignored when `natExcludeWritable` is set |
 | `natRun` | `57` | How long one tick keeps the connections (seconds), that is until the next one |
 
 Every public node keeps one PHP process busy while the node is connected; it does not use the database
