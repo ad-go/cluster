@@ -4,8 +4,6 @@ Three ordinary LAMP hosting accounts, FTP only, working as one system: a gateway
 visitor balancing, database replication, file synchronisation and automatic failover. An unofficial package
 built on Shield, Settings, Tasks and Queue.
 
-*Trei hostinguri LAMP obișnuite, doar cu FTP, puse să lucreze ca un singur sistem.*
-
 ## Documentation
 
 | | English | Română |
