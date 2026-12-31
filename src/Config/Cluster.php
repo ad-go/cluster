@@ -12,7 +12,7 @@ use CodeIgniter\Config\BaseConfig;
  */
 class Cluster extends BaseConfig
 {
-    private const LISTS = ['localTables', 'localPaths', 'volatileColumns', 'stickyCookies', 'filePaths', 'fileExclude', 'natExcludeTables', 'natExcludeWritable', 'natIncludeTables', 'natIncludeWritable', 'twoWayTables', 'twoWayPrivate', 'twoWaySum'];
+    private const LISTS = ['localTables', 'localPaths', 'volatileColumns', 'stickyCookies', 'filePaths', 'fileExclude', 'natExcludeTables', 'natExcludeWritable', 'natIncludeTables', 'natIncludeWritable', 'twoWayTables', 'twoWayPrivate', 'twoWaySum', 'twoWayFiles'];
 
     // ---- identity (set in .env) ----
 
@@ -292,6 +292,13 @@ class Cluster extends BaseConfig
 
     /** Columns where changes made on both sides are added up, e.g. "products.quantity" */
     public array $twoWaySum = [];
+
+    /**
+     * On a node behind a NAT: folders under writable ("orders") that it writes
+     * too. Their files go both ways, with the rules of twoWayTables; the primary
+     * must synchronise them (files, filePaths). twoWayWrite gates what comes in.
+     */
+    public array $twoWayFiles = [];
 
     /** Write what comes from the cluster in that node's database. Off: only send */
     public bool $twoWayWrite = false;

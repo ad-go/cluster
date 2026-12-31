@@ -3,7 +3,7 @@
 # se ating). Utilizare, ca root pe Linux: all.sh <dir> [suită…]   <dir> vine de la prepare.sh.
 # JOBS=5 suite deodată; PYTHON=<python cu Playwright>. Rezultatele: <dir>/run/<suită>.log
 E=$(cd "$(dirname "$0")" && pwd); D=$(cd "$1" && pwd); shift
-S=("$@"); [ ${#S[@]} -gt 0 ] || S=(setup setup_stop setup_edit setup_remove setup_remote nat nat_cli nat_away nat_exclude twoway files database hardening cluster balance consistency queries partition unique structure setup_browser)
+S=("$@"); [ ${#S[@]} -gt 0 ] || S=(setup setup_stop setup_edit setup_remove setup_remote nat nat_cli nat_away nat_exclude twoway twofiles files database hardening cluster balance consistency queries partition unique structure setup_browser)
 bash "$E/prepare.sh" "$D" src; mkdir -p "$D/run"
 one() {
   R=$D/run/$1; rm -rf "$R"; mkdir -p "$R"; cp -r "$D"/n[123] "$R/"; rm -f "$R"/n*/writable/logs/*.log

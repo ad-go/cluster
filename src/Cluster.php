@@ -372,6 +372,37 @@ class Cluster
             return [];
         }
 
+        // Folders that go both ways are not also taken from the primary
+        return [...$this->followedFolders(), ...$this->sharedFolders()];
+    }
+
+    /**
+     * On a node behind a NAT: the folders under writable that it writes too.
+     *
+     * @return list<string>
+     */
+    public function sharedFolders(): array
+    {
+        if (! $this->isNat()) {
+            return [];
+        }
+
+        $folders = [];
+
+        foreach ($this->config->twoWayFiles as $folder) {
+            $folder = trim(str_replace('\\', '/', $folder), '/ ');
+            $folder = str_starts_with($folder, 'writable/') ? substr($folder, strlen('writable/')) : $folder;
+
+            if ($folder !== '' && $folder !== 'writable' && ! str_contains($folder, '..')) {
+                $folders[] = 'writable/' . $folder;
+            }
+        }
+
+        return $folders;
+    }
+
+    private function followedFolders(): array
+    {
         $only    = $this->config->natExcludeWritable === [];
         $folders = [];
 
@@ -993,7 +1024,7 @@ class Cluster
             $this->queue(SyncFiles::NAME, once: true);
         }
 
-        if ($this->twoWay() !== []) {
+        if ($this->twoWay() !== [] || $this->sharedFolders() !== []) {
             $this->queue(SyncTwoWay::NAME, once: true);
         }
     }

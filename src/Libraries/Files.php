@@ -140,6 +140,10 @@ class Files
             return ['status' => 'not-primary'];
         }
 
+        if (str_starts_with((string) ($request['op'] ?? ''), 'shared-')) {
+            return $this->serveShared($request);
+        }
+
         switch ($request['op'] ?? '') {
             case 'head':
                 $scope = $this->scope();
@@ -227,6 +231,430 @@ class Files
         }
 
         return ['status' => 'unknown'];
+    }
+
+    // ------------------------------- folders a node behind a NAT writes too
+    //
+    // As for two-way tables: what each file is on the node and on the primary
+    // is compared with what it was on both. A change on one side goes to the
+    // other; changed on both, the node wins; removed on one side, removed on the
+    // other; many removals at once wait for confirmation. A file only one side
+    // has at the first round is copied to the other: nothing is removed then.
+    // Whatever is replaced or removed goes to the trash first, on both sides.
+
+    /** Primary side: what a node behind a NAT asks about the folders it writes */
+    private function serveShared(array $request): array
+    {
+        $from = (string) ($request['from'] ?? '');
+
+        if (! $this->cluster->isNat($from)) {
+            return ['status' => 'refused'];
+        }
+
+        $scope = $this->scope();
+        // Only what this node synchronises itself, and never anything outside writable
+        $shared = fn ($path): bool => is_string($path) && str_starts_with($path, 'writable/') && $this->inScope($path, $scope);
+
+        switch ($request['op']) {
+            case 'shared-list':
+                $after = (string) ($request['after'] ?? '');
+
+                if ($after === '') {
+                    $folders = array_values(array_filter((array) ($request['folders'] ?? []), $shared));
+
+                    if (count($folders) !== count((array) ($request['folders'] ?? []))) {
+                        return ['status' => 'not-synchronised-here'];
+                    }
+
+                    [$files, $complete] = $this->scan(['paths' => $folders] + $scope, microtime(true) + self::INDEX_SECONDS);
+
+                    if (! $complete) {
+                        return ['status' => 'indexing'];
+                    }
+
+                    $this->write("shared-{$from}.json", ['files' => $files]);
+                } else {
+                    $files = $this->read("shared-{$from}.json")['files'] ?? [];
+                }
+
+                $entries = [];
+
+                foreach ($files as $path => $file) {
+                    if ($after !== '' && strcmp((string) $path, $after) <= 0) {
+                        continue;
+                    }
+
+                    if (count($entries) === self::PAGE) {
+                        return ['status' => 'ok', 'entries' => $entries, 'more' => true, 'since' => $scope['since'], 'exclude' => $scope['exclude']];
+                    }
+
+                    $entries[] = [(string) $path, ...$file];
+                }
+
+                return ['status' => 'ok', 'entries' => $entries, 'more' => false, 'since' => $scope['since'], 'exclude' => $scope['exclude']];
+
+            case 'shared-read':
+                $room  = max(1024, $this->cluster->config->fileChunk);
+                $parts = [];
+
+                foreach ((array) ($request['files'] ?? []) as [$path, $offset]) {
+                    if (! $shared($path) || ! is_file($this->root() . '/' . $path)) {
+                        $parts[] = ['path' => $path, 'gone' => true];
+
+                        continue;
+                    }
+
+                    $data    = (string) file_get_contents($this->root() . '/' . $path, false, null, max(0, (int) $offset), $room);
+                    $parts[] = ['path' => $path, 'offset' => (int) $offset, 'data' => base64_encode($data)];
+                    $room -= strlen($data);
+
+                    if ($room <= 0) {
+                        break;
+                    }
+                }
+
+                return ['status' => 'ok', 'parts' => $parts];
+
+            case 'shared-put':
+                $results = [];
+                $stamp   = date('Ymd-His');
+
+                foreach ((array) ($request['parts'] ?? []) as $piece) {
+                    $path = $piece['path'] ?? null;
+
+                    if (! $shared($path) || preg_match('/^[a-f0-9]{32}$/', (string) ($piece['hash'] ?? '')) !== 1) {
+                        $results[] = [$path, 'refused'];
+
+                        continue;
+                    }
+
+                    $part = $this->part($path, $piece['hash']);
+
+                    if ((int) $piece['offset'] === 0) {
+                        @unlink($part);
+                    }
+
+                    clearstatcache(true, $part);
+
+                    if ((int) $piece['offset'] !== (is_file($part) ? filesize($part) : 0)) {
+                        $results[] = [$path, 'again'];
+
+                        continue;
+                    }
+
+                    file_put_contents($part, (string) base64_decode((string) $piece['data'], true), FILE_APPEND);
+
+                    if (empty($piece['last'])) {
+                        continue;
+                    }
+
+                    clearstatcache(true, $part);
+                    $entry     = [$path, filesize($part), (int) $piece['mtime'], (int) $piece['mode'] & 0666, $piece['hash']];
+                    $results[] = [$path, $this->place($entry, $part, $scope, $stamp) ? 'ok' : 'again'];
+                }
+
+                $this->saveIndex();
+
+                return ['status' => 'ok', 'results' => $results];
+
+            case 'shared-remove':
+                $removed = [];
+                $stamp   = date('Ymd-His');
+
+                foreach ((array) ($request['paths'] ?? []) as $path) {
+                    if ($shared($path)) {
+                        if (is_file($this->root() . '/' . $path)) {
+                            $this->trash($path, $stamp);
+                        }
+
+                        $removed[] = $path;
+                    }
+                }
+
+                $this->saveIndex();
+                $this->emptyTrash();
+
+                return ['status' => 'ok', 'paths' => $removed];
+        }
+
+        return ['status' => 'unknown'];
+    }
+
+    /**
+     * The node's side, one round for the folders of twoWayFiles.
+     *
+     * @param bool $force also the removals held back for being too many
+     * @param bool $wait  for a round already running, instead of leaving it to it
+     *
+     * @return array{more: bool, report: array<string, int|string>}
+     */
+    public function share(bool $force = false, bool $wait = false): array
+    {
+        $done    = ['sent' => 0, 'fetched' => 0, 'removed' => 0, 'deleted' => 0, 'would' => 0, 'held' => 0, 'conflicts' => 0];
+        $state   = $this->cluster->state();
+        $folders = $this->cluster->sharedFolders();
+
+        if ($folders === [] || $state['role'] !== 'replica' || $state['primary_name'] === '') {
+            return ['more' => false, 'report' => []];
+        }
+
+        $lock = fopen($this->folder() . 'shared.lock', 'c');
+
+        if ($lock === false || ! flock($lock, $wait ? LOCK_EX : LOCK_EX | LOCK_NB)) {
+            return ['more' => false, 'report' => []];
+        }
+
+        $more = false;
+
+        try {
+            $more = $this->round($this->cluster->peer($state['primary_name']), $folders, $force, microtime(true) + $this->cluster->config->jobBudget, $done);
+        } catch (Throwable $e) {
+            $done['error'] = $e->getMessage();
+            log_message('error', 'cluster: two-way synchronisation of files: {message}', ['message' => $e->getMessage()]);
+        } finally {
+            fclose($lock);
+        }
+
+        if ($done['held'] > 0) {
+            log_message('warning', 'cluster: {held} file removals are held back; confirm with "php spark cluster:twoway --force"', ['held' => $done['held']]);
+        }
+
+        return ['more' => $more, 'report' => $done];
+    }
+
+    /** @return bool true = out of time, call again */
+    private function round(array $peer, array $folders, bool $force, float $until, array &$done): bool
+    {
+        $theirs = $exclude = [];
+        $since  = 0;
+        $after  = '';
+
+        do {
+            $page = $this->ask($peer, ['op' => 'shared-list', 'folders' => $folders, 'after' => $after]);
+
+            if ($page['status'] === 'indexing') {
+                return false; // the next cycle
+            }
+
+            if ($page['status'] !== 'ok') {
+                throw new ClusterException('the primary answers: ' . $page['status']);
+            }
+
+            foreach ($page['entries'] as $entry) {
+                $theirs[$entry[0]] = $entry;
+                $after             = $entry[0];
+            }
+
+            $since   = (int) $page['since'];
+            $exclude = array_values(array_filter((array) $page['exclude'], is_string(...)));
+        } while ($page['more']);
+
+        $scope             = ['paths' => $folders, 'exclude' => $exclude, 'since' => $since];
+        [$mine, $complete] = $this->scan($scope, $until);
+
+        if (! $complete) {
+            return true; // still reading new files
+        }
+
+        $base  = $this->read('shared.json');
+        $write = $this->cluster->config->twoWayWrite;
+        $send  = $remove = $fetch = $delete = [];
+
+        foreach (array_keys($base + $mine + $theirs) as $path) {
+            $path = (string) $path;
+            $was  = $base[$path] ?? null;
+            $here = $mine[$path][3] ?? null;
+            $there = $theirs[$path][4] ?? null;
+
+            if ($here === $there) {
+                if ($here === null) {
+                    unset($base[$path]);
+                } else {
+                    $base[$path] = $here;
+                }
+            } elseif ($there === null) {
+                if ($was !== null && $here === $was) {
+                    $delete[] = $path; // removed there, untouched here
+                } else {
+                    $send[] = $path;
+                }
+            } elseif ($here === null) {
+                if ($was === null) {
+                    $fetch[] = $path;
+                } else {
+                    $remove[] = $path; // removed here
+                }
+            } elseif ($was !== null && $here === $was) {
+                $fetch[] = $path;
+            } else {
+                $done['conflicts'] += $was !== null && $there !== $was ? 1 : 0;
+                $send[] = $path;
+            }
+        }
+
+        // Gone from one side only because of its age: nothing to remove
+        if ($since > 0) {
+            foreach ($remove as $key => $path) {
+                if (is_file($this->root() . '/' . $path)) {
+                    unset($remove[$key], $base[$path]);
+                }
+            }
+
+            foreach (array_chunk($delete, self::PAGE, true) as $paths) {
+                $reply = $this->ask($peer, ['op' => 'exists', 'paths' => array_values($paths)]);
+
+                if ($reply['status'] !== 'ok') {
+                    throw new ClusterException('the primary answers: ' . $reply['status']);
+                }
+
+                foreach (array_intersect($paths, (array) $reply['paths']) as $key => $path) {
+                    unset($delete[$key], $base[$path]);
+                }
+            }
+        }
+
+        // An emptied or unmounted folder on one side must not empty the other
+        $limit = max(20, (int) (0.3 * max(count($mine), count($theirs))));
+
+        if (! $force && count($remove) + count($delete) > $limit) {
+            $done['held'] = count($remove) + count($delete);
+            $remove = $delete = [];
+        }
+
+        $keep = function () use (&$base): void {
+            $this->write('shared.json', $base);
+        };
+        $keep();
+
+        foreach (array_chunk(array_values($remove), 500) as $paths) {
+            $reply = $this->ask($peer, ['op' => 'shared-remove', 'paths' => $paths]);
+
+            if ($reply['status'] !== 'ok') {
+                throw new ClusterException('the primary does not remove: ' . $reply['status']);
+            }
+
+            foreach ($reply['paths'] as $path) {
+                unset($base[$path]);
+                $done['removed']++;
+            }
+
+            $keep();
+        }
+
+        $stamp = date('Ymd-His');
+
+        foreach ($delete as $path) {
+            if (! $write) {
+                $done['would']++;
+            } elseif (is_file($this->root() . '/' . $path)) {
+                $this->trash($path, $stamp);
+                unset($base[$path]);
+                $done['deleted']++;
+            }
+        }
+
+        $keep();
+        $late = $this->send($peer, array_values($send), $mine, $base, $until, $done, $keep);
+
+        if (! $write) {
+            $done['would'] += count($fetch);
+        } else {
+            $plan = ['fetch' => array_map(static fn (string $path): array => $theirs[$path], $fetch), 'stamp' => $stamp];
+            $this->fetch($peer, $plan, $scope, $until, 'shared-read');
+            $left = array_column($plan['fetch'], 0);
+
+            // Only what is really here: a file that changed or went while it was
+            // read must not look like one removed here at the next round
+            foreach (array_diff($fetch, $left) as $path) {
+                if (($this->index[$path][2] ?? null) === $theirs[$path][4] && is_file($this->root() . '/' . $path)) {
+                    $base[$path] = $theirs[$path][4];
+                    $done['fetched']++;
+                }
+            }
+
+            $late = $late || $left !== [];
+        }
+
+        $keep();
+        $this->saveIndex();
+        $this->emptyTrash();
+
+        return $late;
+    }
+
+    /**
+     * Sends files, several per request and large ones in pieces.
+     *
+     * @return bool true = out of time, some are left
+     */
+    private function send(array $peer, array $paths, array $mine, array &$base, float $until, array &$done, callable $keep): bool
+    {
+        $room  = max(1024, $this->cluster->config->fileChunk);
+        $parts = [];
+        $left  = $room;
+        $flush = function () use (&$parts, &$left, $room, $peer, $mine, &$base, &$done, $keep): void {
+            if ($parts === []) {
+                return;
+            }
+
+            $reply = $this->ask($peer, ['op' => 'shared-put', 'parts' => $parts]);
+
+            if ($reply['status'] !== 'ok') {
+                throw new ClusterException('the primary does not take the files: ' . $reply['status']);
+            }
+
+            foreach ($reply['results'] as [$path, $result]) {
+                if ($result === 'ok') {
+                    $base[$path] = $mine[$path][3];
+                    $done['sent']++;
+                } elseif ($result === 'refused') {
+                    log_message('warning', 'cluster: the primary refuses the file {path}', ['path' => $path]);
+                }
+            }
+
+            $keep();
+            $parts = [];
+            $left  = $room;
+        };
+
+        foreach ($paths as $path) {
+            if (microtime(true) >= $until) {
+                $flush();
+
+                return true;
+            }
+
+            [$size, $mtime, $mode, $hash] = $mine[$path];
+            $offset                       = 0;
+
+            do {
+                $data = (string) @file_get_contents($this->root() . '/' . $path, false, null, $offset, $left);
+                $last = $offset + strlen($data) >= $size || $data === '';
+
+                $parts[] = ['path' => $path, 'offset' => $offset, 'data' => base64_encode($data), 'hash' => $hash, 'mtime' => $mtime, 'mode' => $mode, 'last' => $last];
+                $offset += strlen($data);
+                $left -= strlen($data);
+
+                if ($left <= 0 || count($parts) >= 100) {
+                    $flush();
+                }
+            } while (! $last);
+        }
+
+        $flush();
+
+        return false;
+    }
+
+    private function part(string $path, string $hash): string
+    {
+        $temp = $this->folder() . 'tmp/';
+
+        if (! is_dir($temp)) {
+            mkdir($temp, 0700, true);
+        }
+
+        return $temp . md5($path) . '-' . $hash . '.put';
     }
 
     // -------------------------------------------------------- a replica
@@ -392,7 +820,7 @@ class Files
     /**
      * Takes files of the plan until none is left or the time is up.
      */
-    private function fetch(array $peer, array &$plan, array $scope, float $until): void
+    private function fetch(array $peer, array &$plan, array $scope, float $until, string $op = 'read'): void
     {
         $temp = $this->folder() . 'tmp/';
 
@@ -408,7 +836,7 @@ class Files
                 $wanted[$entry[0]] = [$key, $part, is_file($part) ? filesize($part) : 0];
             }
 
-            $reply = $this->ask($peer, ['op' => 'read', 'files' => array_map(static fn (string $path, array $w): array => [$path, $w[2]], array_keys($wanted), $wanted)]);
+            $reply = $this->ask($peer, ['op' => $op, 'files' => array_map(static fn (string $path, array $w): array => [$path, $w[2]], array_keys($wanted), $wanted)]);
 
             if ($reply['status'] !== 'ok' || $reply['parts'] === []) {
                 throw new ClusterException('The primary does not give the files: ' . $reply['status']);
@@ -447,14 +875,14 @@ class Files
     /**
      * Puts a downloaded file in its place, if it is what the list promised.
      */
-    private function place(array $entry, string $part, array $scope, string $stamp): void
+    private function place(array $entry, string $part, array $scope, string $stamp): bool
     {
         [$path, $size, $mtime, $mode, $hash] = $entry;
 
         if (! $this->inScope($path, $scope) || hash_file(self::HASH, $part) !== $hash) {
-            @unlink($part); // written to on the primary while copying: the next round takes it
+            @unlink($part); // written to at the source while copying: the next round takes it
 
-            return;
+            return false;
         }
 
         $target = $this->root() . '/' . $path;
@@ -477,6 +905,8 @@ class Files
         $this->loadIndex();
         $this->index[$path] = [(int) $size, (int) filemtime($target), $hash];
         $this->indexChanged = true;
+
+        return true;
     }
 
     // ---------------------------------------------------- the file system
@@ -547,9 +977,22 @@ class Files
         ksort($files, SORT_STRING);
 
         // Forget what is gone
-        if (count($this->index) > count($files) && $complete) {
-            $this->index        = array_intersect_key($this->index, $files);
-            $this->indexChanged = true;
+        if ($complete) {
+            $known       = count($this->index);
+            $this->index = array_filter($this->index, static function (string $path) use ($files, $scope): bool {
+                if (isset($files[$path])) {
+                    return true;
+                }
+
+                foreach ($scope['paths'] as $root) {
+                    if ($path === $root || str_starts_with($path, $root . '/')) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }, ARRAY_FILTER_USE_KEY);
+            $this->indexChanged = $this->indexChanged || count($this->index) !== $known;
         }
 
         $this->saveIndex();

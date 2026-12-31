@@ -20,8 +20,8 @@ class TwoWay extends AbstractCommand
     {
         $cluster = service('cluster');
 
-        if ($cluster->twoWay() === []) {
-            CLI::error('No two-way tables: cluster.twoWayTables, on a node behind a NAT.');
+        if ($cluster->twoWay() === [] && $cluster->sharedFolders() === []) {
+            CLI::error('Nothing goes both ways: cluster.twoWayTables or cluster.twoWayFiles, on a node behind a NAT.');
 
             return EXIT_ERROR;
         }
@@ -36,10 +36,18 @@ class TwoWay extends AbstractCommand
             }
         } while ($report['more']);
 
+        do {
+            $files = $cluster->files->share($force, true);
+
+            if ($files['report'] !== []) {
+                CLI::write('files: ' . implode(' ', array_map(static fn (string $k, $v): string => "{$k}={$v}", array_keys($files['report']), $files['report'])));
+            }
+        } while ($files['more'] && ! isset($files['report']['error']));
+
         if (! $cluster->config->twoWayWrite) {
             CLI::write('cluster.twoWayWrite is off: nothing was written in this database ("would" = what it would write).');
         }
 
-        return array_filter(array_column($report['tables'], 'error')) === [] ? EXIT_SUCCESS : EXIT_ERROR;
+        return array_filter(array_column($report['tables'], 'error')) === [] && ! isset($files['report']['error']) ? EXIT_SUCCESS : EXIT_ERROR;
     }
 }

@@ -152,6 +152,32 @@ periodically compares what it has and what the primary has with what both had at
 - Each table needs a primary key of one column. No triggers on it.
 - Every round reads the whole table: fit for thousands of rows, not millions.
 
+## Two-way folders
+
+Files normally come only from the primary. For folders of `writable` that the node behind the NAT writes too:
+
+```ini
+# .env of the node
+cluster.twoWayFiles = "orders"
+cluster.twoWayWrite = true
+```
+
+The primary must synchronise those folders (`cluster.files`, `cluster.filePaths`, e.g. `writable/orders`);
+from it they reach the replicas. The rules are those of the tables, with one difference: nothing is removed
+at the first round, a file that only one side has is copied to the other.
+
+| Case | Result |
+|---|---|
+| new or changed file on one side | it reaches the other |
+| changed on both | the node wins |
+| removed on one side | removed on the other |
+| many removals at once | held until `php spark cluster:twoway --force` |
+| older than `fileNewerThan` | left where it is, not removed |
+
+Without `twoWayWrite` the node sends its files and writes nothing from the cluster. What is replaced or
+removed stays `fileTrashDays` days in `writable/cluster/trash`, on both sides. Only `writable` can be
+written, and only what the primary synchronises.
+
 ## Settings
 
 | Setting | Default | Description |

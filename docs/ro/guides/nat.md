@@ -153,6 +153,33 @@ Nodul compară periodic ce are el și ce are primarul cu ce aveau amândoi la ul
 - Fiecare tabelă are nevoie de cheie primară pe o coloană. Fără triggere pe ea.
 - Fiecare rulare citește tabela întreagă: potrivit pentru mii de rânduri, nu pentru milioane.
 
+## Foldere în ambele sensuri
+
+Fișierele pleacă în mod normal numai de la primar. Pentru folderele din `writable` în care scrie și nodul
+din spatele NAT-ului:
+
+```ini
+# .env al nodului
+cluster.twoWayFiles = "orders"
+cluster.twoWayWrite = true
+```
+
+Primarul trebuie să sincronizeze acele foldere (`cluster.files`, `cluster.filePaths`, de exemplu
+`writable/orders`); de la el ajung pe replici. Regulile sunt cele de la tabele, cu o deosebire: la prima
+rulare nu se șterge nimic, fișierele aflate într-o singură parte se copiază în cealaltă.
+
+| Situație | Rezultat |
+|---|---|
+| fișier nou sau modificat într-o parte | ajunge în cealaltă |
+| modificat în ambele | câștigă nodul |
+| șters într-o parte | șters și în cealaltă |
+| multe ștergeri deodată | reținute până la `php spark cluster:twoway --force` |
+| mai vechi decât `fileNewerThan` | lăsat unde e, nu se șterge |
+
+Fără `twoWayWrite`, nodul trimite fișierele, iar din cluster nu scrie nimic. Ce e înlocuit sau șters
+rămâne `fileTrashDays` zile în `writable/cluster/trash`, pe ambele părți. Se poate scrie numai în
+`writable`, numai în ce sincronizează primarul.
+
 ## Setări
 
 | Setare | Implicit | Descriere |
