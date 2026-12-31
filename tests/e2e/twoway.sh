@@ -70,5 +70,13 @@ check "cheia eliberata: redenumirea trece" "[ \"\$(P 4)\" = \"\$(P 1)\" ] && [ \
 exe 4 "DROP TABLE queue_jobs; DROP TABLE queue_jobs_failed"
 spark 4 cluster:install >/dev/null
 check "tabelele cozii sunt refacute chiar daca migrarile figureaza ca rulate" "[ \$(q 4 \"select count(*) from sqlite_master where type='table' and name in ('queue_jobs','queue_jobs_failed')\") = 2 ]"
+echo "== verificarea primarului"
+# o tabela a clusterului pe care nodul in ambele sensuri nu o are deloc
+exe 1 "CREATE TABLE doar_cluster (id INTEGER PRIMARY KEY, x TEXT)"; ticks 3
+out=$(control 1 verify); ticks 2
+check "tabela pe care nodul nu o are nu il declara diferit" "echo '$out' | grep -q 'n4: same' && ! echo '$out' | grep -q 'n4: DIFFERENT'"
+inainte="$(P 4)|$(C 4)"
+control 4 resync >/dev/null; ticks 6; visit 4; ticks 4
+check "resync pe nodul in ambele sensuri nu ii atinge datele" "[ \"\$(P 4)|\$(C 4)\" = \"$inainte\" ] && [ \$(q 4 'select count(*) from privata') = 1 ] && control 4 status | grep -q sync=ok"
 check "fara erori in jurnale" "! grep -hE '^(CRITICAL|ERROR)' $W/n[1234]/writable/logs/*.log | grep -vE 'no such table: cluster_|read-only|replica|two-way synchronisation|two-way: cannot write|UNIQUE constraint'"
 echo "trecute: $OK, picate: $BAD"

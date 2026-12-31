@@ -93,10 +93,13 @@ class Endpoint
 
     private function digest(array $data): array
     {
-        $digest = $this->cluster->verifier->digest(isset($data['tables']) ? (array) $data['tables'] : null);
+        $asked  = isset($data['tables']) ? (array) $data['tables'] : null;
+        $digest = $this->cluster->verifier->digest($asked);
+        // Also those this node does not have at all, when it would not follow them
+        $excluded = [...$this->cluster->excludedTables(), ...array_filter($asked ?? [], fn ($table): bool => $this->cluster->excludes((string) $table))];
 
         return $digest['head'] === (int) $data['head']
-            ? ['status' => 'ok', 'digest' => $digest['tables'], 'excluded' => $this->cluster->excludedTables()]
+            ? ['status' => 'ok', 'digest' => $digest['tables'], 'excluded' => array_values(array_unique($excluded))]
             : ['status' => 'behind'];
     }
 
