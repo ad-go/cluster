@@ -137,6 +137,7 @@ Nodul compară periodic ce are el și ce are primarul cu ce aveau amândoi la ul
 | coloană din `twoWaySum` schimbată în ambele | diferențele se adună |
 | rând șters într-o parte | șters și în cealaltă |
 | multe ștergeri deodată | reținute până la `php spark cluster:twoway --force` |
+| rând refuzat de primar (cheie ocupată de alt rând) | restul trec; el e raportat la `refused` și reîncercat la fiecare rulare, până rezolvați ciocnirea |
 
 - **Prima rulare:** nodul este sursa; ce există doar în cluster se șterge. Tabela lipsă din cluster este creată.
 - **`twoWayWrite`** este oprit implicit: nodul doar trimite, iar în baza lui nu se scrie nimic.

@@ -59,9 +59,16 @@ check "stergere in masa: retinuta" "[ \$(q 1 'select count(*) from marfa') = 63 
 sync2 --force >/dev/null; ticks 2
 check "confirmata: aplicata" "[ \$(q 1 'select count(*) from marfa') = 3 ] && [ \"\$(P 4)\" = \"\$(P 1)\" ]"
 check "tabela care nu tine de cluster ramane scriibila si neatinsa" "exe 4 \"UPDATE privata SET x='schimbata'\" && [ \$(q 4 \"select count(*) from sqlite_master where type='trigger' and tbl_name in ('marfa','clienti','privata')\") = 0 ] && ! q 1 'select 1 from privata' 2>/dev/null | grep -q 1"
+echo "== un rand refuzat de primar"
+exe 1 "INSERT INTO marfa (barcode,customer,name,quantity) VALUES ('900','A','ocupat',1)"
+exe 4 "UPDATE marfa SET barcode='900' WHERE barcode='112'; UPDATE marfa SET name='trece totusi' WHERE barcode='222'"
+out=$(sync2); ticks 2
+check "redenumire spre o cheie ocupata: refuzata, restul trece" "[ \"\$(q 1 \"select name from marfa where barcode='222'\")\" = 'trece totusi' ] && [ \$(q 1 \"select count(*) from marfa where barcode='112'\") = 1 ] && echo '$out' | grep -q 'refused=1'"
+exe 1 "DELETE FROM marfa WHERE barcode='900'"; ticks 2; sync2 >/dev/null; ticks 2; sync2 >/dev/null; ticks 2
+check "cheia eliberata: redenumirea trece" "[ \"\$(P 4)\" = \"\$(P 1)\" ] && [ \$(q 1 \"select count(*) from marfa where barcode='900'\") = 1 ] && [ \$(q 1 \"select count(*) from marfa where barcode='112'\") = 0 ]"
 # aplicația și-a redenumit tabelele cozii: migrările figurează ca rulate, tabelele nu există
 exe 4 "DROP TABLE queue_jobs; DROP TABLE queue_jobs_failed"
 spark 4 cluster:install >/dev/null
 check "tabelele cozii sunt refacute chiar daca migrarile figureaza ca rulate" "[ \$(q 4 \"select count(*) from sqlite_master where type='table' and name in ('queue_jobs','queue_jobs_failed')\") = 2 ]"
-check "fara erori in jurnale" "! grep -hE '^(CRITICAL|ERROR)' $W/n[1234]/writable/logs/*.log | grep -vE 'no such table: cluster_|read-only|replica|two-way synchronisation'"
+check "fara erori in jurnale" "! grep -hE '^(CRITICAL|ERROR)' $W/n[1234]/writable/logs/*.log | grep -vE 'no such table: cluster_|read-only|replica|two-way synchronisation|two-way: cannot write|UNIQUE constraint'"
 echo "trecute: $OK, picate: $BAD"

@@ -133,7 +133,10 @@ class TwoWay
             return ['status' => 'refused'];
         }
 
-        return $this->cluster->write(function () use ($from, $table, $key, $columns, $natural, $sum, $changes, $batch): array {
+        // A node that does not know about refused rows must not take one for removed
+        $refusals = ($request['refusals'] ?? false) === true;
+
+        return $this->cluster->write(function () use ($from, $table, $key, $columns, $natural, $sum, $changes, $batch, $refusals): array {
             $db   = $this->cluster->connection();
             $mark = ['tbl' => '@' . $from, 'pk_value' => $table];
             // Sent again because the answer was lost: not applied twice
@@ -155,47 +158,85 @@ class TwoWay
                 return $found === null ? null : [(string) $found[$key], $this->text(array_intersect_key($found, array_flip($columns)))];
             };
 
-            $results = $conflicts = [];
+            $results = $conflicts = $refused = [];
+            // A refused row must not end the transaction of the others
+            $db->transException(false);
+            $pending = array_keys($changes);
 
-            foreach ($changes as $i => $change) {
-                $id   = isset($change['id']) ? (string) $change['id'] : null;
-                $mine = isset($change['row']) ? (array) $change['row'] : null;
-                $base = isset($change['base']) ? (array) $change['base'] : null;
+            // Again as long as something gets through: one row may free the key another waits for
+            do {
+                $before = count($pending);
 
-                if ($mine === null) {
-                    if (! $done && $id !== null) {
-                        $db->table($table)->where($key, $id)->delete();
+                foreach ($pending as $at => $i) {
+                    $change = $changes[$i];
+                    $id     = isset($change['id']) ? (string) $change['id'] : null;
+                    $mine   = isset($change['row']) ? (array) $change['row'] : null;
+                    $base   = isset($change['base']) ? (array) $change['base'] : null;
+                    $found  = [];
+
+                    if (! $done) {
+                        $db->query('SAVEPOINT cluster_row');
                     }
 
-                    $results[$i] = null;
+                    try {
+                        if ($mine === null) {
+                            if (! $done && $id !== null) {
+                                $db->table($table)->where($key, $id)->delete();
+                            }
 
-                    continue;
-                }
+                            $current = null;
+                        } else {
+                            $current = ($id !== null ? $find($id, $mine) : null) ?? ($id === null || $done ? $find(null, $mine) : null);
 
-                $current = ($id !== null ? $find($id, $mine) : null) ?? ($id === null || $done ? $find(null, $mine) : null);
+                            if (! $done) {
+                                if ($current === null) {
+                                    $db->table($table)->insert($this->cluster->replication->decodeRow($mine));
+                                    $current = [(string) $db->insertID(), $mine];
+                                } else {
+                                    $merged = $this->merge($id === null ? null : $base, $mine, $current[1], $sum, $found, "{$table} {$current[0]}");
 
-                if (! $done) {
-                    if ($current === null) {
-                        $db->table($table)->insert($this->cluster->replication->decodeRow($mine));
-                        $current = [(string) $db->insertID(), $mine];
-                    } else {
-                        $merged = $this->merge($id === null ? null : $base, $mine, $current[1], $sum, $conflicts, "{$table} {$current[0]}");
+                                    if ($merged !== $current[1]) {
+                                        $db->table($table)->where($key, $current[0])->update($this->cluster->replication->decodeRow($merged));
+                                    }
+                                }
 
-                        if ($merged !== $current[1]) {
-                            $db->table($table)->where($key, $current[0])->update($this->cluster->replication->decodeRow($merged));
+                                if ($db->transStatus() !== false) {
+                                    $current = $find($current[0], $mine);
+                                }
+                            }
                         }
+
+                        if (! $done && $db->transStatus() === false) {
+                            throw new ClusterException((string) ($db->error()['message'] ?? 'refused by the database'));
+                        }
+                    } catch (Throwable $e) {
+                        if ($done || ! $refusals) {
+                            throw $e;
+                        }
+
+                        $db->query('ROLLBACK TO SAVEPOINT cluster_row');
+                        $db->resetTransStatus();
+                        $refused[$i] = $e->getMessage();
+
+                        continue;
                     }
 
-                    $current = $find($current[0], $mine);
-                }
+                    $results[$i] = $current;
+                    $conflicts   = [...$conflicts, ...$found];
+                    unset($pending[$at], $refused[$i]);
 
-                $results[$i] = $current;
-            }
+                    // Sent again: a row that kept its old key was refused then
+                    if ($done && $mine !== null && $current !== null
+                        && array_intersect_key($current[1], array_flip($natural)) != array_intersect_key($mine, array_flip($natural))) {
+                        $refused[$i] = 'not taken the first time';
+                    }
+                }
+            } while ($pending !== [] && count($pending) < $before);
 
             $db->table('cluster_rows')->where($mark)->delete();
             $db->table('cluster_rows')->insert($mark + ['hash' => $batch]);
 
-            return ['status' => 'ok', 'results' => $results, 'conflicts' => $conflicts];
+            return ['status' => 'ok', 'results' => $results, 'conflicts' => $conflicts, 'refused' => $refused];
         });
     }
 
@@ -228,7 +269,7 @@ class TwoWay
 
         try {
             foreach ($this->cluster->twoWay() as $table => $natural) {
-                $done = ['sent' => 0, 'written' => 0, 'removed' => 0, 'would' => 0, 'held' => 0, 'conflicts' => 0];
+                $done = ['sent' => 0, 'written' => 0, 'removed' => 0, 'would' => 0, 'held' => 0, 'conflicts' => 0, 'refused' => 0];
 
                 try {
                     $report['more'] = $this->table($peer, $table, $natural, $force, $until, $done) || $report['more'];
@@ -498,6 +539,7 @@ class TwoWay
         $reply   = $this->ask($peer, [
             'op'      => 'apply', 'table' => $table, 'key' => $key, 'columns' => $columns, 'natural' => $natural, 'sum' => $sum,
             'batch'   => $saved['pending']['batch'],
+            'refusals' => true,
             'changes' => array_map(static fn (array $c): array => ['id' => $c['id'], 'base' => $c['base'], 'row' => $c['row']], $changes),
         ]);
 
@@ -515,6 +557,15 @@ class TwoWay
         foreach ($changes as $i => $change) {
             $id     = $change['lid'];
             $result = $reply['results'][$i] ?? null;
+
+            // Not taken (a key another row has, say): what both had stays, so it is sent again
+            if (isset($reply['refused'][$i])) {
+                $done['refused']++;
+                log_message('warning', 'cluster: {table} {id}: the primary refuses the change: {why}', ['table' => $table, 'id' => (string) $id, 'why' => $reply['refused'][$i]]);
+
+                continue;
+            }
+
             $done['sent']++;
 
             if ($change['row'] === null || $result === null) {

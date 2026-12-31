@@ -136,6 +136,7 @@ periodically compares what it has and what the primary has with what both had at
 | a `twoWaySum` column changed on both | the differences are added |
 | a row removed on one side | removed on the other |
 | many removals at once | held until `php spark cluster:twoway --force` |
+| a row the primary refuses (its key belongs to another row) | the others go through; it is reported as `refused` and tried again every round until you resolve the clash |
 
 - **First round:** the node is the source; what only the cluster has is removed. A table the cluster lacks is created.
 - **`twoWayWrite`** is off by default: the node only sends, and nothing is written in its database.
