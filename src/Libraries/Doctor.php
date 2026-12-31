@@ -187,7 +187,6 @@ class Doctor
             curl_exec($curl);
             $code  = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
             $error = curl_error($curl);
-            curl_close($curl);
             $add('http.' . $peer['name'], in_array($code, [200, 503], true), ($code > 0 ? "HTTP {$code}" : $error) . ', ' . (int) round((microtime(true) - $start) * 1000) . ' ms');
         }
 

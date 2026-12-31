@@ -24,6 +24,8 @@ class ControlController extends Controller
     public function tick(): ResponseInterface
     {
         ignore_user_abort(true);
+        // The due tasks may take longer than a page is allowed to; on Windows waiting counts too
+        set_time_limit(300);
         $cluster = service('cluster');
         $ran     = $cluster->tick([]); // every due task, the application's too
         $cluster->connect();

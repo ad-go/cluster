@@ -43,7 +43,7 @@ use Throwable;
 class Capture
 {
     /** Tables that are never replicated */
-    public const LOCAL = ['cluster_state', 'cluster_mode', 'cluster_log', 'cluster_peers', 'cluster_changes', 'cluster_rows', 'queue_jobs', 'queue_jobs_failed', 'migrations'];
+    public const LOCAL = ['cluster_state', 'cluster_mode', 'cluster_log', 'cluster_peers', 'cluster_changes', 'cluster_rows', 'queue_jobs', 'queue_jobs_failed', 'migrations', 'cluster_migrations'];
 
     /** Between the values of a primary key of several columns */
     public const SEPARATOR = "\x1f";

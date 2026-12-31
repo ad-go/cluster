@@ -6,6 +6,9 @@ namespace CI4Cluster\Libraries;
 
 use CI4Cluster\Cluster;
 use CI4Cluster\Exceptions\ClusterException;
+use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Database\MigrationRunner;
+use Config\Migrations;
 use Throwable;
 
 /**
@@ -57,6 +60,8 @@ class Installer
         foreach ($this->cluster->twoWay() === [] ? [null] : ['CodeIgniter\\Settings', 'CodeIgniter\\Queue', 'CI4Cluster'] as $namespace) {
             service('migrations')->setNamespace($namespace)->latest();
         }
+
+        $this->queueTables($db);
         $log = [lang('Cluster.migrated')];
 
         $this->requireTransactions();
@@ -102,6 +107,24 @@ class Installer
         }
 
         return $log;
+    }
+
+    /**
+     * An application that renamed the queue's tables has their migrations on
+     * record and nothing under the names the queue looks for: they are run again,
+     * with a history of their own.
+     */
+    private function queueTables(BaseConnection $db): void
+    {
+        if ($db->tableExists('queue_jobs', false)) {
+            return;
+        }
+
+        $own        = clone config(Migrations::class);
+        $own->table = 'cluster_migrations';
+
+        (new MigrationRunner($own, $db))->setNamespace('CodeIgniter\\Queue')->latest();
+        $db->resetDataCache();
     }
 
     /**
