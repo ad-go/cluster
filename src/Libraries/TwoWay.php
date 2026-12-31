@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CI4Cluster\Libraries;
 
+use CodeIgniter\Events\Events;
 use CI4Cluster\Cluster;
 use CI4Cluster\Exceptions\ClusterException;
 use Throwable;
@@ -137,7 +138,9 @@ class TwoWay
         $refusals = ($request['refusals'] ?? false) === true;
 
         return $this->cluster->write(function () use ($from, $table, $key, $columns, $natural, $sum, $changes, $batch, $refusals): array {
-            $db   = $this->cluster->connection();
+            $db = $this->cluster->connection();
+            // The application may need to say who writes (audit triggers), on this connection
+            Events::trigger('cluster.twoway', $from, $db);
             $mark = ['tbl' => '@' . $from, 'pk_value' => $table];
             // Sent again because the answer was lost: not applied twice
             $done = ($db->table('cluster_rows')->where($mark)->get()->getRowArray()['hash'] ?? '') === $batch;
@@ -190,13 +193,13 @@ class TwoWay
 
                             if (! $done) {
                                 if ($current === null) {
-                                    $db->table($table)->insert($this->cluster->replication->decodeRow($mine));
+                                    $db->table($table)->insert($this->cluster->capture->writable($table, $this->cluster->replication->decodeRow($mine)));
                                     $current = [(string) $db->insertID(), $mine];
                                 } else {
                                     $merged = $this->merge($id === null ? null : $base, $mine, $current[1], $sum, $found, "{$table} {$current[0]}");
 
                                     if ($merged !== $current[1]) {
-                                        $db->table($table)->where($key, $current[0])->update($this->cluster->replication->decodeRow($merged));
+                                        $db->table($table)->where($key, $current[0])->update($this->cluster->capture->writable($table, $this->cluster->replication->decodeRow($merged)));
                                     }
                                 }
 
@@ -614,6 +617,7 @@ class TwoWay
         }
 
         $db = $this->cluster->connection();
+        Events::trigger('cluster.twoway', $this->cluster->state()['primary_name'], $db);
         $db->transBegin();
 
         try {
@@ -631,8 +635,8 @@ class TwoWay
 
             $ok = match (true) {
                 $row === null => $db->table($table)->where($key, $id)->delete(),
-                $id === null  => $db->table($table)->insert($this->cluster->replication->decodeRow($row)),
-                default       => $db->table($table)->where($key, $id)->update($this->cluster->replication->decodeRow($row)),
+                $id === null  => $db->table($table)->insert($this->cluster->capture->writable($table, $this->cluster->replication->decodeRow($row))),
+                default       => $db->table($table)->where($key, $id)->update($this->cluster->capture->writable($table, $this->cluster->replication->decodeRow($row))),
             };
             $id ??= (string) $db->insertID();
 

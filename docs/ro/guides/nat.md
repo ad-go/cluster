@@ -180,6 +180,14 @@ Fără `twoWayWrite`, nodul trimite fișierele, iar din cluster nu scrie nimic. 
 rămâne `fileTrashDays` zile în `writable/cluster/trash`, pe ambele părți. Se poate scrie numai în
 `writable`, numai în ce sincronizează primarul.
 
+Rândurile din tabelele în ambele sensuri sunt scrise ca de o aplicație obișnuită, deci triggerele ei
+rulează. Înaintea scrierii pachetul anunță evenimentul `cluster.twoway` (nodul de unde vin, conexiunea);
+în `app/Config/Events.php` se poate pune, de exemplu, utilizatorul cerut de triggere de audit:
+
+```php
+Events::on('cluster.twoway', static function (string $node, $db) { $db->query('SET @app_user_id = 1'); });
+```
+
 ## Setări
 
 | Setare | Implicit | Descriere |

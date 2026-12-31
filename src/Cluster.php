@@ -344,11 +344,12 @@ class Cluster
 
         $prefix = $this->connection()->getPrefix();
         $tables = [];
+        $views  = $this->capture->views();
 
         foreach ($this->connection()->listTables() ?: [] as $real) {
             $name = substr($real, strlen($prefix));
 
-            if (($prefix === '' || str_starts_with($real, $prefix)) && ! str_starts_with($real, 'sqlite_')
+            if (($prefix === '' || str_starts_with($real, $prefix)) && ! str_starts_with($real, 'sqlite_') && ! isset($views[$real])
                 && ! in_array($name, Capture::LOCAL, true) && self::skips($rule, $name)) {
                 $tables[] = $name;
             }

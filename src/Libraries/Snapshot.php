@@ -548,7 +548,7 @@ class Snapshot
                 }
 
                 if (! in_array($table, $local, true)) {
-                    $rows[] = $this->cluster->replication->decodeRow($data['r']);
+                    $rows[] = $this->cluster->capture->writable($table, $this->cluster->replication->decodeRow($data['r']));
                 }
 
                 $count++;

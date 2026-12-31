@@ -178,6 +178,14 @@ Without `twoWayWrite` the node sends its files and writes nothing from the clust
 removed stays `fileTrashDays` days in `writable/cluster/trash`, on both sides. Only `writable` can be
 written, and only what the primary synchronises.
 
+Rows of two-way tables are written as by an ordinary application, so its triggers run. Before writing, the
+package raises the event `cluster.twoway` (node they come from, connection); `app/Config/Events.php` can use
+it, for example to set the user that audit triggers ask for:
+
+```php
+Events::on('cluster.twoway', static function (string $node, $db) { $db->query('SET @app_user_id = 1'); });
+```
+
 ## Settings
 
 | Setting | Default | Description |

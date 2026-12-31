@@ -115,11 +115,12 @@ class Capture
         $db->resetDataCache();
         $local  = $this->local();
         $tables = $parents = [];
+        $views  = $this->views();
 
         foreach ($db->listTables() as $real) {
             $name = substr($real, strlen($prefix));
 
-            if (($prefix !== '' && ! str_starts_with($real, $prefix)) || in_array($name, $local, true) || str_starts_with($real, 'sqlite_')) {
+            if (($prefix !== '' && ! str_starts_with($real, $prefix)) || in_array($name, $local, true) || str_starts_with($real, 'sqlite_') || isset($views[$real])) {
                 continue;
             }
 
@@ -488,6 +489,20 @@ class Capture
     public function triggerCount(): int
     {
         return count($this->triggers());
+    }
+
+    /**
+     * listTables() names views too; they are the application's, not replicated.
+     *
+     * @return array<string, int> by real name
+     */
+    public function views(): array
+    {
+        $rows = $this->cluster->connection()->query($this->mysql()
+            ? "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'VIEW'"
+            : "SELECT name FROM sqlite_master WHERE type = 'view'")->getResultArray();
+
+        return array_flip(array_column($rows, 'name'));
     }
 
     /** @return array<string, string> the cluster's triggers on the tables of this application: name => table */
@@ -1113,6 +1128,34 @@ class Capture
     }
 
     /**
+     * The row without the columns the database computes itself. A value for one of
+     * them is refused by MySQL, and every database computes the same from the rest.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array<string, mixed>
+     */
+    public function writable(string $table, array $row): array
+    {
+        static $generated = [];
+
+        $db = $this->cluster->connection();
+
+        if ($db->DBDriver !== 'MySQLi') {
+            return $row;
+        }
+
+        $real = $db->getPrefix() . $table;
+        $generated[$db->getDatabase()][$real] ??= array_column($db->query(
+            'SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? '
+            . "AND (EXTRA LIKE '%VIRTUAL%' OR EXTRA LIKE '%STORED%' OR EXTRA LIKE '%PERSISTENT%')",
+            [$real],
+        )->getResultArray(), 'c');
+
+        return array_diff_key($row, array_flip($generated[$db->getDatabase()][$real]));
+    }
+
+    /**
      * On a replica: makes the number of rows with this content what the primary has.
      */
     public function setCount(string $table, string $hash, int $count, ?array $row): void
@@ -1130,7 +1173,7 @@ class Capture
         $db->query("DELETE FROM {$real} WHERE {$same} = ?", [$hash]);
 
         for ($i = 0; $i < $count && $row !== null; $i++) {
-            $db->table($table)->insert(array_intersect_key($row, array_flip($info['fields'])));
+            $db->table($table)->insert($this->writable($table, array_intersect_key($row, array_flip($info['fields']))));
         }
     }
 

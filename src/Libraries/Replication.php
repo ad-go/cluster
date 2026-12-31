@@ -548,6 +548,7 @@ class Replication
         }
 
         $this->makeRoom($entry['tbl'], $info, $row, $key);
+        $row = $this->cluster->capture->writable($entry['tbl'], $row);
 
         if ($where()->countAllResults() > 0) {
             $where()->update($row);
