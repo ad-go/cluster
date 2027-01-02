@@ -29,6 +29,7 @@ scurte în `.env` (vezi antetul `cluster.sh`). Cu SQLite puneți `busyTimeout` �
 - `setup_browser.sh <dir>` — același script într-un browser real
 - `unique.sh <dir>` — valori unice mutate între rânduri
 - `structure.sh <dir>` — coloane adăugate și completate imediat
+- `indexes.sh <dir>` — indexuri schimbate singure; replica stricată nu își schimbă tabelele
 - `mariadb.sh <dir> [imagine]` — MariaDB în Docker: fără dreptul TRIGGER, chei străine, copie mare în timpul scrierilor
 - `bench.sh <dir>` — măsurători de timp
 - `env.php <dir>/n1` — fiecare setare din Config\Cluster se poate da din `.env`

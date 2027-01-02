@@ -161,6 +161,8 @@ class Capture
                 'fields'  => $fields,
                 'cols'    => array_combine($fields, array_map(static fn (array $c): string => sha1(json_encode($c)), $shape)),
                 'shape'   => sha1(json_encode([$shape, $keys])),
+                // Apart from the shape: an index alone must not send the table's rows again
+                'indexes' => $this->indexes($real),
             ];
             $parents[$name] = [];
 
@@ -227,7 +229,7 @@ class Capture
         return array_values(array_unique($local));
     }
 
-    /** Changes whenever a table, a column or a trigger of the database does: one or two queries */
+    /** Changes whenever a table, a column, an index or a trigger of the database does: a few queries */
     private function signature(): string
     {
         $db   = $this->cluster->connection();
@@ -235,6 +237,7 @@ class Capture
             ? [
                 $db->query('SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION')->getResultArray(),
                 $db->query('SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() ORDER BY TRIGGER_NAME')->getResultArray(),
+                $db->query('SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME, SUB_PART, INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX')->getResultArray(),
             ]
             : $db->query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type, name")->getResultArray();
 
@@ -271,8 +274,14 @@ class Capture
         $tables  = $this->schema()['tables'];
         $changed = array_keys($this->created);
 
+        // A unique index may refuse rows the replicas still have: such a table is
+        // made again there. What was cached by an older version names no indexes.
+        $unique = static fn (?array $old, array $new): bool => isset($old['indexes']) && $old['unique'] !== $new['unique'];
+
         foreach ($tables as $table => $info) {
-            if (($known['tables'][$table]['shape'] ?? '') !== $info['shape']) {
+            $old = $known['tables'][$table] ?? null;
+
+            if (($old['shape'] ?? '') !== $info['shape'] || $unique($old, $info)) {
                 $changed[] = $table;
             }
         }
@@ -285,7 +294,7 @@ class Capture
             $old = $known['tables'][$table] ?? null;
             $new = $tables[$table];
 
-            if ($old === null || isset($this->created[$table]) || ! isset($old['cols']) || $old['keys'] !== $new['keys']
+            if ($old === null || isset($this->created[$table]) || ! isset($old['cols']) || $old['keys'] !== $new['keys'] || $unique($old, $new)
                 || array_diff_assoc($old['cols'], $new['cols']) !== [] || strlen($list = implode(',', array_keys(array_diff_key($new['cols'], $old['cols'])))) > 255 || $list === '') {
                 continue;
             }
@@ -295,13 +304,25 @@ class Capture
         }
 
         $changed = array_values($changed);
+
+        // Other indexes only: the replicas make the same ones, no row is sent again
+        foreach ($tables as $table => $info) {
+            $old = $known['tables'][$table] ?? null;
+
+            if (! isset($added[$table]) && ! in_array($table, $changed, true) && isset($old['indexes']) && $old['indexes'] !== $info['indexes']) {
+                $added[$table] = '';
+            }
+        }
+
         $gone    = array_values(array_diff(array_keys($known['tables']), array_keys($tables)));
         $db      = $this->cluster->connection();
 
         $this->cluster->transaction(function () use ($db, $changed, $gone, $added): void {
             foreach ($added as $table => $list) {
                 $db->table('cluster_changes')->insert(['op' => 'a', 'tbl' => $table, 'pk_value' => $list]);
-                $this->markFilled($table, explode(',', $list));
+                if ($list !== '') {
+                    $this->markFilled($table, explode(',', $list));
+                }
             }
 
             foreach ([...$changed, ...$gone] as $table) {
@@ -1197,8 +1218,9 @@ class Capture
             }
 
             $columns = [];
+            $list    = (string) $note['pk_value']; // empty: only indexes changed
 
-            foreach (explode(',', (string) $note['pk_value']) as $column) {
+            foreach ($list === '' ? [] : explode(',', $list) as $column) {
                 $columns[$column] = $this->columnSql($table, $column, $definitions[$table]['sql'][0] ?? '');
             }
 
@@ -1206,7 +1228,7 @@ class Capture
                 $noted[] = $table;
                 $this->markAll($table);
             } else {
-                $entries[] = ['tbl' => $table, 'pk' => '', 'pk_value' => '', 'op' => 'alter', 'payload' => json_encode(['shape' => $tables[$table]['shape'], 'columns' => $columns], JSON_THROW_ON_ERROR)];
+                $entries[] = ['tbl' => $table, 'pk' => '', 'pk_value' => '', 'op' => 'alter', 'payload' => json_encode(['shape' => $tables[$table]['shape'], 'columns' => $columns, 'indexes' => $tables[$table]['indexes']], JSON_THROW_ON_ERROR)];
             }
         }
 
@@ -1260,6 +1282,76 @@ class Capture
     }
 
     /**
+     * The indexes of a table that are not unique, each as the part of the
+     * table's definition (SQLite: the statement) that makes it.
+     *
+     * @return array<string, string>
+     */
+    private function indexes(string $real): array
+    {
+        $db   = $this->cluster->connection();
+        $list = [];
+
+        if ($this->mysql()) {
+            $row = $db->query('SHOW CREATE TABLE ' . $this->quote($real))->getRowArray();
+            preg_match_all('/^\s*((?:FULLTEXT |SPATIAL )?KEY `((?:[^`]|``)+)`.*?),?\r?$/m', (string) ($row['Create Table'] ?? ''), $found, PREG_SET_ORDER);
+
+            foreach ($found as $match) {
+                $list[str_replace('``', '`', $match[2])] = $match[1];
+            }
+        } else {
+            foreach ($db->query("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL", [$real])->getResultArray() as $row) {
+                if (stripos((string) $row['sql'], 'CREATE INDEX') === 0) {
+                    $list[$row['name']] = $row['sql'];
+                }
+            }
+        }
+
+        ksort($list);
+
+        return $list;
+    }
+
+    /** On a replica: the indexes that are not unique become those of the primary */
+    private function reindex(string $table, array $wanted): void
+    {
+        $db   = $this->cluster->connection();
+        $real = $db->getPrefix() . $table;
+        $mine = $this->indexes($real);
+        $drop = array_map(fn ($name): string => $this->quote((string) $name), array_keys(array_diff_assoc($mine, $wanted)));
+        $make = array_values(array_diff_assoc($wanted, $mine));
+        $form = $this->mysql() ? '/^(?:FULLTEXT |SPATIAL )?KEY `[^;]+$/' : '/^CREATE INDEX\b[^;]+$/i';
+
+        if (preg_grep($form, $make) !== $make) {
+            throw new ClusterException('Not the definition of an index.');
+        }
+
+        if ($drop === [] && $make === []) {
+            return;
+        }
+
+        $db->disableForeignKeyChecks();
+
+        try {
+            if ($this->mysql()) {
+                // One statement: an index a foreign key needs is replaced, never missing
+                $parts = [...array_map(static fn (string $name): string => 'DROP INDEX ' . $name, $drop), ...array_map(static fn (string $sql): string => 'ADD ' . $sql, $make)];
+                $db->query('ALTER TABLE ' . $this->quote($real) . ' ' . implode(', ', $parts));
+            } else {
+                foreach ($drop as $name) {
+                    $db->query('DROP INDEX ' . $name);
+                }
+
+                foreach ($make as $sql) {
+                    $db->query($sql);
+                }
+            }
+        } finally {
+            $db->enableForeignKeyChecks();
+        }
+    }
+
+    /**
      * On a replica: a structure change from the log. Not inside a transaction;
      * doing it twice changes nothing.
      */
@@ -1289,6 +1381,11 @@ class Capture
                 }
 
                 $this->install();
+            }
+
+            // A primary of an older version names no indexes
+            if ($mine !== null && isset($change['indexes'])) {
+                $this->reindex($table, $change['indexes']);
             }
 
             return;

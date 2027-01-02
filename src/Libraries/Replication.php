@@ -287,8 +287,7 @@ class Replication
 
             $state = $this->cluster->state();
 
-            if ((int) $first['seq'] === $state['head'] + 1 && (int) $batch['epoch'] >= $state['epoch'] && $state['sync'] !== 'loading'
-                && ($state['role'] === 'replica' || (int) $batch['epoch'] > $state['epoch'])) {
+            if ($this->follows($batch, $state)) {
                 $this->cluster->capture->restructure($first);
             }
         }
@@ -305,6 +304,34 @@ class Replication
                 fclose($lock);
             }
         }
+    }
+
+    /**
+     * May the structure change that opens this batch be made here? It cannot be
+     * undone, so everything take() would refuse the batch for is looked at first.
+     */
+    private function follows(array $batch, array $state): bool
+    {
+        $epoch = (int) $batch['epoch'];
+
+        if ((int) $batch['entries'][0]['seq'] !== $state['head'] + 1 || (int) $batch['prevSeq'] !== $state['head']
+            || $epoch < $state['epoch'] || in_array($state['sync'], ['loading', 'broken'], true)
+            || ! empty($batch['diverged']) || ! empty($batch['needSnapshot'])) {
+            return false;
+        }
+
+        // An epoch has one owner
+        if ($epoch === $state['epoch'] && ($state['role'] !== 'replica' || ($state['primary_name'] !== '' && $state['primary_name'] !== $batch['from']))) {
+            return false;
+        }
+
+        if ($this->cluster->capture->pending()) {
+            return false;
+        }
+
+        $mine = $state['head'] > 0 ? $this->entry($state['head']) : null;
+
+        return $mine === null || ((int) $mine['epoch'] === (int) $batch['prevEpoch'] && (string) $mine['hash'] === $batch['prevHash']);
     }
 
     private function take(array $batch): array

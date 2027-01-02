@@ -47,6 +47,18 @@ q 1 "CREATE TABLE slots (id INT PRIMARY KEY, code VARCHAR(20) UNIQUE); CREATE TA
 q 1 "INSERT INTO slots VALUES (1,'a'),(2,'b'); INSERT INTO slot_items VALUES (1,1),(2,2),(3,2)"; wait_same
 q 1 "START TRANSACTION; UPDATE slots SET code='t' WHERE id=1; UPDATE slots SET code='a' WHERE id=2; UPDATE slots SET code='b' WHERE id=1; COMMIT"; wait_same
 check "schimb de valori: la fel peste tot, copiii pastrati" "same 1 2 3 && [ \$(q 2 'select count(*) from slot_items') = 3 ] && [ \"\$(q 3 'select code from slots where id=1')\" = b ]"
+echo "== indexuri schimbate singure"
+idx() { q $1 "select ifnull(group_concat(distinct concat(table_name, '.', index_name) order by table_name, index_name), '') from information_schema.statistics where table_schema='n$1' and table_name in ('products','slot_items') and index_name <> 'PRIMARY'"; }
+wait_idx() { for _ in $(seq 20); do tick; [ "$(idx 2)/$(idx 3)" = "$(idx 1)/$(idx 1)" ] && return 0; sleep 1; done; return 1; }
+full() { q 1 "select count(*) from cluster_log where op='define'"; }
+defines=$(full)
+q 1 "ALTER TABLE products ADD KEY ix_price (price), ADD KEY ix_name_size (name(10), size)"
+check "indexuri noi pe replici, fara retrimiterea tabelei" "wait_idx && [[ \$(idx 3) == *ix_price* ]] && [ $(full) = $defines ]"
+q 1 "ALTER TABLE slot_items ADD KEY ix_slot (slot_id, id)"   # inlocuieste indexul facut de cheia straina
+check "index care preia rolul celui al cheii straine ($(idx 1))" "wait_idx && same 1 2 3"
+q 1 "ALTER TABLE products DROP KEY ix_price, DROP KEY ix_name_size"
+check "indexuri sterse pe replici" "wait_idx && [[ \$(idx 2) != *ix_price* ]]"
+q 1 "UPDATE products SET price = price + 1"; check "scrierile merg dupa schimbarile de index" "wait_same"
 
 # serverul bazei închide conexiunile inactive după 5 s; un nod care tace este așteptat 10 s
 kill -STOP -- -${PID[2]}; t=$(q 1 "select contact_at from cluster_peers where name='n3'"); sleep 2
